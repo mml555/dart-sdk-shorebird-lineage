@@ -125,6 +125,14 @@ DEFINE_FLAG(charp,
             print_dispatch_table_link_debug_info_to,
             nullptr,
             "SELFHOST stub: accepted for flutter_tools compatibility");
+// The third snapshot-ordering flag. Its real counterpart records the order of
+// stack maps for the iOS linker; there is none here (iOS code push is Route B),
+// so, like the link-info flags, it is accepted and writes a marker file.
+// --print_ref_order_to and --base_ref_order are real: see app_snapshot.cc.
+DEFINE_FLAG(charp,
+            print_stack_map_order_to,
+            nullptr,
+            "SELFHOST stub: accepted for flutter_tools compatibility");
 
 namespace {
 // Writes a self-describing marker to `filename`, chosen so nothing can mistake
@@ -586,8 +594,9 @@ void Precompiler::DoCompileAll() {
         IG->class_table()->PrintObjectLayout(FLAG_print_object_layout_to);
       }
 
-      // SELFHOST: satisfy the six link-info paths flutter_tools always passes on
-      // Apple targets. See the flag declarations above for why these are stubs.
+      // SELFHOST: satisfy the link-info and stack-map-order paths that
+      // flutter_tools always passes on Apple targets. See the flag declarations
+      // above for why these are stubs.
       struct {
         const char* path;
         const char* which;
@@ -599,6 +608,7 @@ void Precompiler::DoCompileAll() {
           {FLAG_print_dispatch_table_link_info_to, "dispatch_table"},
           {FLAG_print_dispatch_table_link_debug_info_to,
            "dispatch_table_debug"},
+          {FLAG_print_stack_map_order_to, "stack_map_order"},
       };
       for (const auto& entry : selfhost_link_info) {
         if (entry.path != nullptr) {
