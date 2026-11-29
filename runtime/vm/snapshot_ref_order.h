@@ -47,6 +47,8 @@ enum class Kind : char {
 // A file is: kHeader, a `# dart <producer>` line naming the Dart build that
 // wrote it, one `<tag>\t<escaped key>\n` line per entry, then a last
 // `# sha256 <64 hex digits>\n` line holding the SHA-256 of every byte before it.
+// That is an integrity check against truncation and accidental edits, not
+// authentication: anyone who can write the file can write a matching sum.
 // A truncated or edited file fails the check and is not used.
 extern const char kHeader[];
 

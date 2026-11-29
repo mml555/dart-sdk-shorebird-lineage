@@ -2,12 +2,14 @@
 // for details. All rights reserved. Use of this source code is governed by a
 // BSD-style license that can be found in the LICENSE file.
 
-#include <memory>
 #include <cstdio>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
+#if !defined(DART_HOST_OS_WINDOWS)
+#include <sys/stat.h>
+#endif
 
 #include "vm/app_snapshot.h"
 
@@ -9187,19 +9189,20 @@ RefOrderResult ReorderCluster(Thread* thread,
   return result;
 }
 
-// The size of `filename` in bytes, or -1. Asked before reading so that a huge
-// file is refused without ever being loaded: the embedder's read callback
-// returns the whole file in one malloc'd buffer and has no size limit.
+// The size of `filename` in bytes, or -1 if it is not a regular file. Asked
+// before reading so that a huge file is refused without ever being loaded (the
+// embedder's read callback returns the whole file in one malloc'd buffer and
+// has no size limit), and so that a FIFO or device, which would block or never
+// end when read, is refused. On a Windows host there is no probe here, so the
+// base file is not used: a warning is printed and objects keep natural order.
 int64_t RefOrderFileSize(const char* filename) {
-  FILE* f = fopen(filename, "rb");
-  if (f == nullptr) return -1;
-  int64_t size = -1;
-  if (fseek(f, 0, SEEK_END) == 0) {
-    const long end = ftell(f);
-    if (end >= 0) size = end;
-  }
-  fclose(f);
-  return size;
+#if defined(DART_HOST_OS_WINDOWS)
+  return -1;
+#else
+  struct stat st;
+  if (stat(filename, &st) != 0 || !S_ISREG(st.st_mode)) return -1;
+  return static_cast<int64_t>(st.st_size);
+#endif
 }
 
 struct FreeDeleter {
@@ -9243,7 +9246,9 @@ bool ReadRefOrderFile(const char* filename,
   file_read(&buffer, &read_length, file);
   file_close(file);
   data->reset(buffer);
-  // A file that grew since the size probe still has to respect the bound.
+  // A file that grows between the size probe and the read is still loaded in
+  // full (one malloc of whatever it grew to) before this check rejects it; the
+  // probe bounds the common case, not a file being written concurrently.
   if (read_length < 0 ||
       static_cast<uint64_t>(read_length) > snapshot_ref_order::kMaxFileBytes ||
       (read_length > 0 && buffer == nullptr)) {
@@ -9298,6 +9303,11 @@ void Serializer::ApplyRefOrder() {
           FLAG_base_ref_order, error.c_str());
     } else {
       base_ptr = &base;
+      // The producer comes from the file: keep control characters out of the
+      // terminal.
+      for (char& ch : producer) {
+        if (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f) ch = '?';
+      }
       if (producer != RefOrderProducer()) {
         OS::PrintErr(
             "warning: --base_ref_order file %s was written by Dart %s but "
