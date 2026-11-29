@@ -3,6 +3,8 @@
 // BSD-style license that can be found in the LICENSE file.
 
 #include <memory>
+#include <cstdio>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -9045,6 +9047,18 @@ void Serializer::CreateEarlyClusters() {
 // SELFHOST: snapshot ref order. See snapshot_ref_order.h for what it is for and
 // selfhost/SNAPSHOT_ORDER.md for the design. Everything here only permutes the
 // objects_ arrays of four clusters, before any reference ID is assigned.
+//
+// Constraints on the key code below:
+//  - Serialization runs under a NoSafepointScope, so key building must never
+//    allocate on the Dart heap (no Object::New, no String::New, no
+//    Type/Class creation). Handles are fine; they only wrap existing objects.
+//    Everything it builds is C++ (zone strings, ZoneTextBuffer, std::string).
+//  - Zone memory is not freed per key: HANDLESCOPE releases handles, but the
+//    zone strings made for each key stay until the zone ends, so the zone
+//    grows by roughly the size of all keys (a few MiB for a large app).
+//  - Only the root loading unit is ordered and printed: ApplyRefOrder is
+//    enabled by WriteProgramSnapshot alone, so deferred-component units keep
+//    natural order and are absent from the file.
 namespace {
 
 using snapshot_ref_order::BaseOrder;
@@ -9103,14 +9117,27 @@ const char* RefOrderCodeKey(Zone* zone, const Code& code) {
     return OS::SCreate(zone, "A:%s",
                        RefOrderClassKey(zone, Class::Cast(owner)));
   }
+  if (owner.IsAbstractType()) {
+    // A type testing stub. A type prints without its library, so two classes
+    // of the same name in different libraries would collide; name the class
+    // by library too.
+    const AbstractType& type = AbstractType::Cast(owner);
+    const Class& type_class = Class::Handle(zone, type.type_class());
+    return OS::SCreate(
+        zone, "T:%s|%s",
+        type_class.IsNull() ? "" : RefOrderClassKey(zone, type_class),
+        type.ToCString());
+  }
   if (code.IsStubCode()) {
+    // A VM stub: its name is unique and it belongs to no library.
     return OS::SCreate(zone, "S:%s", code.Name());
   }
-  if (owner.IsAbstractType()) {
-    // A type testing stub.
-    return OS::SCreate(zone, "T:%s", AbstractType::Cast(owner).ToCString());
-  }
   return "";
+}
+
+// Identifies this Dart build in the file's producer line.
+std::string RefOrderProducer() {
+  return Version::CommitString();
 }
 
 struct RefOrderResult {
@@ -9160,7 +9187,30 @@ RefOrderResult ReorderCluster(Thread* thread,
   return result;
 }
 
-bool ReadRefOrderFile(const char* filename, std::string* contents) {
+// The size of `filename` in bytes, or -1. Asked before reading so that a huge
+// file is refused without ever being loaded: the embedder's read callback
+// returns the whole file in one malloc'd buffer and has no size limit.
+int64_t RefOrderFileSize(const char* filename) {
+  FILE* f = fopen(filename, "rb");
+  if (f == nullptr) return -1;
+  int64_t size = -1;
+  if (fseek(f, 0, SEEK_END) == 0) {
+    const long end = ftell(f);
+    if (end >= 0) size = end;
+  }
+  fclose(f);
+  return size;
+}
+
+struct FreeDeleter {
+  void operator()(uint8_t* p) const { free(p); }
+};
+
+// Reads the base file into `data`/`length` (kept alive by `data`), refusing
+// files over kMaxFileBytes. Prints the reason on failure.
+bool ReadRefOrderFile(const char* filename,
+                      std::unique_ptr<uint8_t, FreeDeleter>* data,
+                      size_t* length) {
   auto file_open = Dart::file_open_callback();
   auto file_read = Dart::file_read_callback();
   auto file_close = Dart::file_close_callback();
@@ -9169,18 +9219,39 @@ bool ReadRefOrderFile(const char* filename, std::string* contents) {
     OS::PrintErr("warning: Could not access file callbacks.\n");
     return false;
   }
-  void* file = file_open(filename, /*write=*/false);
-  if (file == nullptr) return false;
-  uint8_t* data = nullptr;
-  intptr_t length = -1;
-  file_read(&data, &length, file);
-  file_close(file);
-  if (length < 0 || (length > 0 && data == nullptr)) {
-    free(data);
+  const int64_t size = RefOrderFileSize(filename);
+  if (size < 0) {
+    OS::PrintErr("warning: Could not read --base_ref_order file %s.\n",
+                 filename);
     return false;
   }
-  contents->assign(reinterpret_cast<const char*>(data), length);
-  free(data);
+  if (static_cast<uint64_t>(size) > snapshot_ref_order::kMaxFileBytes) {
+    OS::PrintErr("warning: --base_ref_order file %s is larger than %" Pd
+                 " bytes.\n",
+                 filename,
+                 static_cast<intptr_t>(snapshot_ref_order::kMaxFileBytes));
+    return false;
+  }
+  void* file = file_open(filename, /*write=*/false);
+  if (file == nullptr) {
+    OS::PrintErr("warning: Could not read --base_ref_order file %s.\n",
+                 filename);
+    return false;
+  }
+  uint8_t* buffer = nullptr;
+  intptr_t read_length = -1;
+  file_read(&buffer, &read_length, file);
+  file_close(file);
+  data->reset(buffer);
+  // A file that grew since the size probe still has to respect the bound.
+  if (read_length < 0 ||
+      static_cast<uint64_t>(read_length) > snapshot_ref_order::kMaxFileBytes ||
+      (read_length > 0 && buffer == nullptr)) {
+    OS::PrintErr("warning: Could not read --base_ref_order file %s.\n",
+                 filename);
+    return false;
+  }
+  *length = static_cast<size_t>(read_length);
   return true;
 }
 
@@ -9213,20 +9284,26 @@ void Serializer::ApplyRefOrder() {
   BaseOrder base;
   const BaseOrder* base_ptr = nullptr;
   if (FLAG_base_ref_order != nullptr) {
-    std::string text;
+    std::unique_ptr<uint8_t, FreeDeleter> data;
+    size_t length = 0;
     std::string error;
-    if (!ReadRefOrderFile(FLAG_base_ref_order, &text)) {
-      OS::PrintErr(
-          "warning: Could not read --base_ref_order file %s; ordering objects "
-          "as usual.\n",
-          FLAG_base_ref_order);
-    } else if (!BaseOrder::Parse(text.data(), text.size(), &base, &error)) {
+    std::string producer;
+    if (!ReadRefOrderFile(FLAG_base_ref_order, &data, &length)) {
+      OS::PrintErr("warning: ordering objects as usual.\n");
+    } else if (!BaseOrder::Parse(reinterpret_cast<const char*>(data.get()),
+                                 length, &base, &error, &producer)) {
       OS::PrintErr(
           "warning: Ignoring --base_ref_order file %s: %s; ordering objects "
           "as usual.\n",
           FLAG_base_ref_order, error.c_str());
     } else {
       base_ptr = &base;
+      if (producer != RefOrderProducer()) {
+        OS::PrintErr(
+            "warning: --base_ref_order file %s was written by Dart %s but "
+            "this is Dart %s; objects may match poorly.\n",
+            FLAG_base_ref_order, producer.c_str(), RefOrderProducer().c_str());
+      }
     }
   }
 
@@ -9297,7 +9374,8 @@ void Serializer::ApplyRefOrder() {
   }
   if (printed_ptr != nullptr) {
     WriteRefOrderFile(FLAG_print_ref_order_to,
-                      snapshot_ref_order::FormatOrder(printed));
+                      snapshot_ref_order::FormatOrder(printed,
+                                                      RefOrderProducer()));
   }
 }
 #endif  // defined(DART_PRECOMPILER)
