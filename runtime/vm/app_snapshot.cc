@@ -3,7 +3,9 @@
 // BSD-style license that can be found in the LICENSE file.
 
 #include <memory>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "vm/app_snapshot.h"
 
@@ -27,6 +29,7 @@
 #include "vm/object_store.h"
 #include "vm/program_visitor.h"
 #include "vm/raw_object_fields.h"
+#include "vm/snapshot_ref_order.h"
 #include "vm/stub_code.h"
 #include "vm/symbols.h"
 #include "vm/timeline.h"
@@ -59,6 +62,22 @@ DEFINE_FLAG(bool,
             false,
             "Print information about how many array are candidates for Smi and "
             "ROData optimizations.");
+// SELFHOST: see snapshot_ref_order.h. Both flags only change the ORDER of
+// objects inside the Class, Function, Field and Code clusters; with neither set
+// the snapshot is byte-for-byte what it was without this feature.
+DEFINE_FLAG(charp,
+            print_ref_order_to,
+            nullptr,
+            "SELFHOST: write the order of the program snapshot's Class, "
+            "Function, Field and Code objects to the given file, for use as "
+            "--base_ref_order of a later (patch) build.");
+DEFINE_FLAG(charp,
+            base_ref_order,
+            nullptr,
+            "SELFHOST: order the program snapshot's objects like the file "
+            "written by --print_ref_order_to of the build it patches, so the "
+            "binary diff between the two snapshots stays small. A missing or "
+            "unreadable file is a warning, not an error.");
 #endif  // defined(DART_PRECOMPILER)
 
 // Forward declarations.
@@ -558,6 +577,11 @@ class Serializer : public ThreadStackResource {
   void set_current_loading_unit_id(intptr_t id) {
     current_loading_unit_id_ = id;
   }
+#if defined(DART_PRECOMPILER)
+  // SELFHOST: only the program snapshot is ordered / recorded, not the VM
+  // isolate's or a loading unit's. See snapshot_ref_order.h.
+  void set_apply_ref_order(bool value) { apply_ref_order_ = value; }
+#endif
 
   // Returns the reference ID for the object. Fails for objects that have not
   // been allocated a reference ID yet, so should be used only after all
@@ -644,6 +668,10 @@ class Serializer : public ThreadStackResource {
 #endif
 
   intptr_t current_loading_unit_id_ = 0;
+#if defined(DART_PRECOMPILER)
+  bool apply_ref_order_ = false;
+  void ApplyRefOrder();
+#endif
   GrowableArray<LoadingUnitSerializationData*>* loading_units_ = nullptr;
   ZoneGrowableArray<Object*>* objects_ = new ZoneGrowableArray<Object*>();
 
@@ -1072,6 +1100,11 @@ class ClassSerializationCluster : public SerializationCluster {
     }
   }
 
+ public:
+  // SELFHOST: for Serializer::ApplyRefOrder.
+  GrowableArray<ClassPtr>* objects() { return &objects_; }
+
+ private:
   GrowableArray<ClassPtr> objects_;
 };
 #endif  // !DART_PRECOMPILED_RUNTIME
@@ -1741,6 +1774,10 @@ class FunctionSerializationCluster : public SerializationCluster {
     return printer.buffer();
   }
 
+ public:
+  // SELFHOST: for Serializer::ApplyRefOrder.
+  GrowableArray<FunctionPtr>* objects() { return &objects_; }
+
  private:
   GrowableArray<FunctionPtr> objects_;
 };
@@ -2167,6 +2204,10 @@ class FieldSerializationCluster : public SerializationCluster {
       }
     }
   }
+
+ public:
+  // SELFHOST: for Serializer::ApplyRefOrder.
+  GrowableArray<FieldPtr>* objects() { return &objects_; }
 
  private:
   GrowableArray<FieldPtr> objects_;
@@ -9000,6 +9041,267 @@ void Serializer::CreateEarlyClusters() {
   }
 }
 
+#if defined(DART_PRECOMPILER)
+// SELFHOST: snapshot ref order. See snapshot_ref_order.h for what it is for and
+// selfhost/SNAPSHOT_ORDER.md for the design. Everything here only permutes the
+// objects_ arrays of four clusters, before any reference ID is assigned.
+namespace {
+
+using snapshot_ref_order::BaseOrder;
+using snapshot_ref_order::Entry;
+using snapshot_ref_order::Kind;
+
+// The class an owner field names: owners are a Class or a PatchClass wrapping
+// one. Anything else (a dropped or unexpected owner) yields null.
+ClassPtr RefOrderOwnerClass(ObjectPtr owner) {
+  owner = WeakSerializationReference::Unwrap(owner);
+  if (owner->IsClass()) return Class::RawCast(owner);
+  if (owner->IsPatchClass()) {
+    return PatchClass::RawCast(owner)->untag()->wrapped_class();
+  }
+  return Class::null();
+}
+
+const char* RefOrderClassKey(Zone* zone, const Class& cls) {
+  const Library& lib = Library::Handle(zone, cls.library());
+  const char* url =
+      lib.IsNull() ? "" : String::Handle(zone, lib.url()).ToCString();
+  return OS::SCreate(zone, "%s::%s", url,
+                     String::Handle(zone, cls.Name()).ToCString());
+}
+
+const char* RefOrderOwnerKey(Zone* zone, ObjectPtr owner) {
+  const Class& cls = Class::Handle(zone, RefOrderOwnerClass(owner));
+  return cls.IsNull() ? "" : RefOrderClassKey(zone, cls);
+}
+
+const char* RefOrderFunctionKey(Zone* zone, const Function& fun) {
+  ZoneTextBuffer printer(zone);
+  fun.PrintName(NameFormattingParams::DisambiguatedUnqualified(
+                    Object::NameVisibility::kInternalName),
+                &printer);
+  return OS::SCreate(zone, "%s|%s|%s",
+                     RefOrderOwnerKey(zone, fun.ptr()->untag()->owner()),
+                     printer.buffer(), Function::KindToCString(fun.kind()));
+}
+
+const char* RefOrderFieldKey(Zone* zone, const Field& field) {
+  return OS::SCreate(zone, "%s.%s",
+                     RefOrderOwnerKey(zone, field.ptr()->untag()->owner()),
+                     String::Handle(zone, field.name()).ToCString());
+}
+
+// Returns "" for a Code object with nothing stable to name it by.
+const char* RefOrderCodeKey(Zone* zone, const Code& code) {
+  const Object& owner = Object::Handle(zone, code.owner());
+  if (owner.IsFunction()) {
+    return OS::SCreate(zone, "F:%s",
+                       RefOrderFunctionKey(zone, Function::Cast(owner)));
+  }
+  if (owner.IsClass()) {
+    // An allocation stub.
+    return OS::SCreate(zone, "A:%s",
+                       RefOrderClassKey(zone, Class::Cast(owner)));
+  }
+  if (code.IsStubCode()) {
+    return OS::SCreate(zone, "S:%s", code.Name());
+  }
+  if (owner.IsAbstractType()) {
+    // A type testing stub.
+    return OS::SCreate(zone, "T:%s", AbstractType::Cast(owner).ToCString());
+  }
+  return "";
+}
+
+struct RefOrderResult {
+  size_t objects = 0;
+  size_t matched = 0;
+};
+
+// Reorders `objects` (one cluster's objects_) to follow `base`, if there is
+// one, and appends the final order to `printed`.
+template <typename PtrType, typename KeyFn>
+RefOrderResult ReorderCluster(Thread* thread,
+                              Kind kind,
+                              GrowableArray<PtrType>* objects,
+                              const BaseOrder* base,
+                              std::vector<Entry>* printed,
+                              KeyFn key_of) {
+  const size_t n = objects->length();
+  std::vector<std::string> keys(n);
+  snapshot_ref_order::KeyDisambiguator disambiguator;
+  for (size_t i = 0; i < n; i++) {
+    HANDLESCOPE(thread);
+    const char* key = key_of(thread->zone(), (*objects)[i]);
+    if (key != nullptr && key[0] != '\0') {
+      keys[i] = disambiguator.Make(kind, key);
+    }
+  }
+
+  RefOrderResult result;
+  result.objects = n;
+  if (base != nullptr) {
+    const std::vector<size_t> order = snapshot_ref_order::ComputeOrder(
+        *base, kind, keys, &result.matched);
+    ASSERT(order.size() == n);
+    std::vector<PtrType> before(n);
+    std::vector<std::string> keys_before = keys;
+    for (size_t i = 0; i < n; i++) before[i] = (*objects)[i];
+    for (size_t i = 0; i < n; i++) {
+      (*objects)[i] = before[order[i]];
+      keys[i] = keys_before[order[i]];
+    }
+  }
+  if (printed != nullptr) {
+    for (size_t i = 0; i < n; i++) {
+      if (!keys[i].empty()) printed->push_back({kind, keys[i]});
+    }
+  }
+  return result;
+}
+
+bool ReadRefOrderFile(const char* filename, std::string* contents) {
+  auto file_open = Dart::file_open_callback();
+  auto file_read = Dart::file_read_callback();
+  auto file_close = Dart::file_close_callback();
+  if ((file_open == nullptr) || (file_read == nullptr) ||
+      (file_close == nullptr)) {
+    OS::PrintErr("warning: Could not access file callbacks.\n");
+    return false;
+  }
+  void* file = file_open(filename, /*write=*/false);
+  if (file == nullptr) return false;
+  uint8_t* data = nullptr;
+  intptr_t length = -1;
+  file_read(&data, &length, file);
+  file_close(file);
+  if (length < 0 || (length > 0 && data == nullptr)) {
+    free(data);
+    return false;
+  }
+  contents->assign(reinterpret_cast<const char*>(data), length);
+  free(data);
+  return true;
+}
+
+void WriteRefOrderFile(const char* filename, const std::string& contents) {
+  auto file_open = Dart::file_open_callback();
+  auto file_write = Dart::file_write_callback();
+  auto file_close = Dart::file_close_callback();
+  if ((file_open == nullptr) || (file_write == nullptr) ||
+      (file_close == nullptr)) {
+    OS::PrintErr("warning: Could not access file callbacks.\n");
+    return;
+  }
+  void* file = file_open(filename, /*write=*/true);
+  if (file == nullptr) {
+    OS::PrintErr("warning: Failed to write ref order: %s\n", filename);
+    return;
+  }
+  file_write(contents.data(), contents.size(), file);
+  file_close(file);
+}
+
+}  // namespace
+
+void Serializer::ApplyRefOrder() {
+  if (!apply_ref_order_ || kind() != Snapshot::kFullAOT) return;
+  if (FLAG_print_ref_order_to == nullptr && FLAG_base_ref_order == nullptr) {
+    return;
+  }
+
+  BaseOrder base;
+  const BaseOrder* base_ptr = nullptr;
+  if (FLAG_base_ref_order != nullptr) {
+    std::string text;
+    std::string error;
+    if (!ReadRefOrderFile(FLAG_base_ref_order, &text)) {
+      OS::PrintErr(
+          "warning: Could not read --base_ref_order file %s; ordering objects "
+          "as usual.\n",
+          FLAG_base_ref_order);
+    } else if (!BaseOrder::Parse(text.data(), text.size(), &base, &error)) {
+      OS::PrintErr(
+          "warning: Ignoring --base_ref_order file %s: %s; ordering objects "
+          "as usual.\n",
+          FLAG_base_ref_order, error.c_str());
+    } else {
+      base_ptr = &base;
+    }
+  }
+
+  std::vector<Entry> printed;
+  std::vector<Entry>* printed_ptr =
+      (FLAG_print_ref_order_to != nullptr) ? &printed : nullptr;
+  RefOrderResult total;
+  auto add = [&](const RefOrderResult& r) {
+    total.objects += r.objects;
+    total.matched += r.matched;
+  };
+
+  Thread* const thread = this->thread();
+  // The order below is the order in the file; keep it stable.
+  for (SerializationCluster* cluster : clusters_) {
+    if (cluster->cid() == kClassCid) {
+      auto* c = static_cast<ClassSerializationCluster*>(cluster);
+      add(ReorderCluster(thread, Kind::kClass, c->objects(), base_ptr,
+                         printed_ptr, [](Zone* zone, ClassPtr cls) {
+                           return RefOrderClassKey(zone,
+                                                   Class::Handle(zone, cls));
+                         }));
+    }
+  }
+  for (SerializationCluster* cluster : clusters_) {
+    if (cluster->cid() == kFunctionCid) {
+      auto* c = static_cast<FunctionSerializationCluster*>(cluster);
+      add(ReorderCluster(thread, Kind::kFunction, c->objects(), base_ptr,
+                         printed_ptr, [](Zone* zone, FunctionPtr fun) {
+                           return RefOrderFunctionKey(
+                               zone, Function::Handle(zone, fun));
+                         }));
+    }
+  }
+  for (SerializationCluster* cluster : clusters_) {
+    if (cluster->cid() == kFieldCid) {
+      auto* c = static_cast<FieldSerializationCluster*>(cluster);
+      add(ReorderCluster(thread, Kind::kField, c->objects(), base_ptr,
+                         printed_ptr, [](Zone* zone, FieldPtr field) {
+                           return RefOrderFieldKey(zone,
+                                                   Field::Handle(zone, field));
+                         }));
+    }
+  }
+  // Code last: the order of this cluster is the order of the machine code.
+  // PrepareInstructions groups Code objects sharing Instructions, keeping the
+  // relative order of first occurrences, so this order carries through.
+  if (code_cluster_ != nullptr) {
+    add(ReorderCluster(thread, Kind::kCode, code_cluster_->objects(), base_ptr,
+                       printed_ptr, [](Zone* zone, CodePtr code) {
+                         return RefOrderCodeKey(zone, Code::Handle(zone, code));
+                       }));
+  }
+
+  if (base_ptr != nullptr) {
+    OS::PrintErr("Ref order: %" Pd " of %" Pd
+                 " objects found in the --base_ref_order file (%" Pd
+                 " entries).\n",
+                 static_cast<intptr_t>(total.matched),
+                 static_cast<intptr_t>(total.objects),
+                 static_cast<intptr_t>(base_ptr->size()));
+    if (total.objects > 0 && total.matched * 2 < total.objects) {
+      OS::PrintErr(
+          "warning: fewer than half of the objects were found in the "
+          "--base_ref_order file. Is it from the release this patch is for, "
+          "built with the same obfuscation?\n");
+    }
+  }
+  if (printed_ptr != nullptr) {
+    WriteRefOrderFile(FLAG_print_ref_order_to,
+                      snapshot_ref_order::FormatOrder(printed));
+  }
+}
+#endif  // defined(DART_PRECOMPILER)
+
 ZoneGrowableArray<Object*>* Serializer::Serialize(SerializationRoots* roots) {
   // While object_currently_writing_ is initialized to the artificial root, we
   // set up a scope to ensure proper flushing to the profile.
@@ -9116,6 +9418,12 @@ ZoneGrowableArray<Object*>* Serializer::Serialize(SerializationRoots* roots) {
       clusters_by_cid_[cid] = nullptr;
     }
   }
+
+#if defined(DART_PRECOMPILER)
+  // SELFHOST: must run after all objects are traced and before anything depends
+  // on the order (PrepareInstructions fixes the code layout from it).
+  ApplyRefOrder();
+#endif
 
   PrepareInstructions(roots->canonicalized_stack_map_entries());
 
@@ -10161,6 +10469,9 @@ void FullSnapshotWriter::WriteProgramSnapshot(
                         profile_writer_);
   serializer.set_loading_units(units);
   serializer.set_current_loading_unit_id(LoadingUnit::kRootId);
+#if defined(DART_PRECOMPILER)
+  serializer.set_apply_ref_order(true);
+#endif
   ObjectStore* object_store = isolate_group()->object_store();
   ASSERT(object_store != nullptr);
 

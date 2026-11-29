@@ -7,10 +7,10 @@
 // What it is for: an Android patch ships as a binary diff of libapp.so. The AOT
 // snapshot writer numbers objects (and lays out code) in the order the
 // precompiler happened to reach them, so one small source change can shuffle
-// large parts of the file and make the diff big. A release run records the order
-// of its Class, Function, Field and Code objects (--print_ref_order_to); a patch
-// run reads that file (--base_ref_order) and writes the objects it shares with
-// the release in the release's order, with new objects after them.
+// large parts of the file and make the diff big. A release run records the
+// order of its Class, Function, Field and Code objects (--print_ref_order_to);
+// a patch run reads that file (--base_ref_order) and writes the objects it
+// shares with the release in the release's order, with new objects after them.
 //
 // This is a heuristic about layout ONLY. It never decides what is in the
 // snapshot, only the order of objects inside a cluster, and the order inside a

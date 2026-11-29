@@ -81,7 +81,7 @@ UNIT_TEST_CASE(SnapshotRefOrder_ParseRejectsBadInput) {
   EXPECT_EQ(0u, base.size());
 }
 
-UNIT_TEST_CASE(SnapshotRefOrder_ParseToleratesBlankLinesAndMissingFinalNewline) {
+UNIT_TEST_CASE(SnapshotRefOrder_ParseToleratesBlankLines) {
   const std::string text = Header() + "C\ta\n\nC\tb";
   BaseOrder base = ParseOrDie(text);
   EXPECT_EQ(2u, base.size());
