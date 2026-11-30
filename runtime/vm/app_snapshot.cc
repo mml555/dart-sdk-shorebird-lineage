@@ -9124,7 +9124,10 @@ const char* RefOrderCodeKey(Zone* zone, const Code& code) {
     // of the same name in different libraries would collide; name the class
     // by library too.
     const AbstractType& type = AbstractType::Cast(owner);
-    const Class& type_class = Class::Handle(zone, type.type_class());
+    // Only a Type has a class: AbstractType::type_class() is unreachable, and
+    // FunctionType, RecordType and TypeParameter have none.
+    const Class& type_class = Class::Handle(
+        zone, type.IsType() ? Type::Cast(type).type_class() : Class::null());
     return OS::SCreate(
         zone, "T:%s|%s",
         type_class.IsNull() ? "" : RefOrderClassKey(zone, type_class),
