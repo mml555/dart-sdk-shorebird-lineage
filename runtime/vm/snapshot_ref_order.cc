@@ -381,7 +381,8 @@ std::vector<size_t> ComputeOrder(const BaseOrder& base,
   });
   std::vector<size_t> result;
   result.reserve(keys.size());
-  const size_t leading = follow_begin.empty() ? unknown.size() : follow_begin[0];
+  const size_t leading =
+      follow_begin.empty() ? unknown.size() : follow_begin[0];
   for (size_t u = 0; u < leading; u++) result.push_back(unknown[u]);
   for (const Item& item : known) {
     result.push_back(item.index);

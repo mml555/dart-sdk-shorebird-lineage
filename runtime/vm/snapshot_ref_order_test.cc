@@ -130,6 +130,17 @@ UNIT_TEST_CASE(SnapshotRefOrder_ParseRejectsTruncatedOrEditedFile) {
   EXPECT(!BaseOrder::Parse(extra.data(), extra.size(), &base, &error));
 }
 
+// v1 keys named closures by source position; a v1 file must not be matched
+// against v2 keys, even with a valid checksum.
+UNIT_TEST_CASE(SnapshotRefOrder_ParseRejectsV1File) {
+  std::string v1 = "# selfhost snapshot ref order v1\n# dart t\nF\ta\n";
+  v1 += "# sha256 " + Sha256Hex(v1.data(), v1.size()) + "\n";
+  BaseOrder base;
+  std::string error;
+  EXPECT(!BaseOrder::Parse(v1.data(), v1.size(), &base, &error));
+  EXPECT_EQ(0u, base.size());
+}
+
 UNIT_TEST_CASE(SnapshotRefOrder_ParseRejectsEmptyKey) {
   BaseOrder base;
   std::string error;
@@ -273,8 +284,9 @@ UNIT_TEST_CASE(SnapshotRefOrder_ComputeOrderKeepsUnmatchedInPlace) {
 // A run of unmatched objects moves with the matched object it follows, keeps
 // its natural order, and unmatched objects before the first match stay first.
 UNIT_TEST_CASE(SnapshotRefOrder_ComputeOrderMovesUnmatchedWithNeighbour) {
-  const BaseOrder base = ParseOrDie(FormatOrder(
-      {{Kind::kFunction, "p"}, {Kind::kFunction, "q"}, {Kind::kFunction, "r"}}));
+  const BaseOrder base = ParseOrDie(FormatOrder({{Kind::kFunction, "p"},
+                                                 {Kind::kFunction, "q"},
+                                                 {Kind::kFunction, "r"}}));
   // Natural: n0, r, n1, n2, p, q, n3. Base order is p, q, r.
   const std::vector<std::string> keys = {"n0", "r", "n1", "n2", "p", "q", "n3"};
   size_t matched = 0;
