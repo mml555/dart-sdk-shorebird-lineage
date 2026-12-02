@@ -130,6 +130,17 @@ UNIT_TEST_CASE(SnapshotRefOrder_ParseRejectsTruncatedOrEditedFile) {
   EXPECT(!BaseOrder::Parse(extra.data(), extra.size(), &base, &error));
 }
 
+// v1 keys named closures by source position; a v1 file must not be matched
+// against v2 keys, even with a valid checksum.
+UNIT_TEST_CASE(SnapshotRefOrder_ParseRejectsV1File) {
+  std::string v1 = "# selfhost snapshot ref order v1\n# dart t\nF\ta\n";
+  v1 += "# sha256 " + Sha256Hex(v1.data(), v1.size()) + "\n";
+  BaseOrder base;
+  std::string error;
+  EXPECT(!BaseOrder::Parse(v1.data(), v1.size(), &base, &error));
+  EXPECT_EQ(0u, base.size());
+}
+
 UNIT_TEST_CASE(SnapshotRefOrder_ParseRejectsEmptyKey) {
   BaseOrder base;
   std::string error;
@@ -203,8 +214,9 @@ UNIT_TEST_CASE(SnapshotRefOrder_ComputeOrderFollowsBase) {
   const std::vector<size_t> order =
       ComputeOrder(base, Kind::kFunction, keys, &matched);
   EXPECT_EQ(3u, matched);
-  // Known keys in base order (a, c, d), then the new ones in natural order.
-  const std::vector<size_t> expected = {2, 3, 0, 1, 4};
+  // Known keys in base order (a, c, d), each new key right after the known
+  // key it followed: y after c, x after d.
+  const std::vector<size_t> expected = {2, 3, 4, 0, 1};
   EXPECT_EQ(expected.size(), order.size());
   for (size_t i = 0; i < expected.size(); i++) {
     EXPECT_EQ(expected[i], order[i]);
@@ -228,8 +240,9 @@ UNIT_TEST_CASE(SnapshotRefOrder_ComputeOrderIsAPermutation) {
   }
   EXPECT_EQ(keys.size(), order.size());
   for (const int count : seen) EXPECT_EQ(1, count);
-  // q (rank 0) and r (rank 1) lead; the rest keep their natural order.
-  const std::vector<size_t> expected = {4, 2, 0, 1, 3, 5};
+  // The two unmatched objects before any match stay in front; then q (rank 0)
+  // with the "" that followed it, then r (rank 1) with "zz".
+  const std::vector<size_t> expected = {0, 1, 4, 5, 2, 3};
   for (size_t i = 0; i < expected.size(); i++) {
     EXPECT_EQ(expected[i], order[i]);
   }
@@ -250,6 +263,42 @@ UNIT_TEST_CASE(SnapshotRefOrder_ComputeOrderEmptyInput) {
   const std::vector<size_t> order =
       ComputeOrder(base, Kind::kClass, {}, nullptr);
   EXPECT(order.empty());
+}
+
+// The e5 case: one object renamed in the middle of a cluster (a closure whose
+// key changed) must not move, or everything after its old place shifts.
+UNIT_TEST_CASE(SnapshotRefOrder_ComputeOrderKeepsUnmatchedInPlace) {
+  const BaseOrder base = ParseOrDie(FormatOrder({{Kind::kCode, "a"},
+                                                 {Kind::kCode, "b"},
+                                                 {Kind::kCode, "old"},
+                                                 {Kind::kCode, "c"},
+                                                 {Kind::kCode, "d"}}));
+  const std::vector<std::string> keys = {"a", "b", "new", "c", "d"};
+  size_t matched = 0;
+  const std::vector<size_t> order =
+      ComputeOrder(base, Kind::kCode, keys, &matched);
+  EXPECT_EQ(4u, matched);
+  for (size_t i = 0; i < keys.size(); i++) EXPECT_EQ(i, order[i]);
+}
+
+// A run of unmatched objects moves with the matched object it follows, keeps
+// its natural order, and unmatched objects before the first match stay first.
+UNIT_TEST_CASE(SnapshotRefOrder_ComputeOrderMovesUnmatchedWithNeighbour) {
+  const BaseOrder base = ParseOrDie(FormatOrder({{Kind::kFunction, "p"},
+                                                 {Kind::kFunction, "q"},
+                                                 {Kind::kFunction, "r"}}));
+  // Natural: n0, r, n1, n2, p, q, n3. Base order is p, q, r.
+  const std::vector<std::string> keys = {"n0", "r", "n1", "n2", "p", "q", "n3"};
+  size_t matched = 0;
+  const std::vector<size_t> order =
+      ComputeOrder(base, Kind::kFunction, keys, &matched);
+  EXPECT_EQ(3u, matched);
+  // n0, p, q, n3, r, n1, n2.
+  const std::vector<size_t> expected = {0, 4, 5, 6, 1, 2, 3};
+  EXPECT_EQ(expected.size(), order.size());
+  for (size_t i = 0; i < expected.size(); i++) {
+    EXPECT_EQ(expected[i], order[i]);
+  }
 }
 
 // Ordering a patch against its own release's order is a no-op, and ordering

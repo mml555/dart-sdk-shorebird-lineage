@@ -10,7 +10,8 @@
 // large parts of the file and make the diff big. A release run records the
 // order of its Class, Function, Field and Code objects (--print_ref_order_to);
 // a patch run reads that file (--base_ref_order) and writes the objects it
-// shares with the release in the release's order, with new objects after them.
+// shares with the release in the release's order, each new object right after
+// the shared object it followed in the patch's own order.
 //
 // This is a heuristic about layout ONLY. It never decides what is in the
 // snapshot, only the order of objects inside a cluster, and the order inside a
@@ -42,7 +43,8 @@ enum class Kind : char {
 };
 
 // First line of every file. The version changes if the meaning of a key or the
-// file layout does.
+// file layout does. v2: a closure is named by its enclosing functions, not by
+// its source position (which every edit above it moved).
 //
 // A file is: kHeader, a `# dart <producer>` line naming the Dart build that
 // wrote it, one `<tag>\t<escaped key>\n` line per entry, then a last
@@ -127,10 +129,13 @@ class BaseOrder {
 
 // Given the keys of one cluster's objects in their natural order, returns the
 // new order as a permutation: result[i] is the index into `keys` of the object
-// to put at position i. Objects whose key is in `base` come first, by their
-// rank in `base`; all others follow in their natural order (so new code lands
-// at the end, where a binary diff absorbs it cheaply). An empty key means "no
-// key" and counts as not in `base`. `matched`, if given, receives how many
+// to put at position i. Objects whose key is in `base` are ordered by their
+// rank in `base`. Every other object keeps its natural neighbour: it goes right
+// after the matched object it followed in natural order (objects before the
+// first matched one stay at the front), and such objects keep their natural
+// order among themselves. A binary diff then sees new code where the edit put
+// it rather than everything after its old place shifting. An empty key means
+// "no key" and counts as not in `base`. `matched`, if given, receives how many
 // objects were found in `base`.
 std::vector<size_t> ComputeOrder(const BaseOrder& base,
                                  Kind kind,

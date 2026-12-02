@@ -9091,11 +9091,50 @@ const char* RefOrderOwnerKey(Zone* zone, ObjectPtr owner) {
   return cls.IsNull() ? "" : RefOrderClassKey(zone, cls);
 }
 
+// A closure's enclosing function, or null. Read from the ClosureData directly:
+// Function::parent_function() asserts that the data object is there.
+FunctionPtr RefOrderParentFunction(const Function& fun) {
+  ObjectPtr data =
+      WeakSerializationReference::Unwrap(fun.ptr()->untag()->data());
+  if (!data->IsClosureData()) return Function::null();
+  ObjectPtr parent = WeakSerializationReference::Unwrap(
+      ClosureData::RawCast(data)->untag()->parent_function());
+  return parent->IsFunction() ? Function::RawCast(parent) : Function::null();
+}
+
+// Deeper closure nesting keeps only the innermost levels in the key.
+constexpr int kRefOrderMaxClosureDepth = 32;
+
+// A function's name for a key. A closure is named by its enclosing functions,
+// outermost first, joined by '>': "build><anonymous closure>". Not by
+// NameFormattingParams' disambiguated name, which adds the closure's source
+// position, so that every edit above a closure (a line added at the top of the
+// file) renamed it and a patch matched it to nothing. Closures with one name
+// in one function are told apart by KeyDisambiguator's #n, in natural order.
+void RefOrderPrintFunctionName(Zone* zone,
+                               const Function& fun,
+                               ZoneTextBuffer* printer,
+                               int depth = 0) {
+  if (!fun.IsNonImplicitClosureFunction()) {
+    fun.PrintName(NameFormattingParams::DisambiguatedUnqualified(
+                      Object::NameVisibility::kInternalName),
+                  printer);
+    return;
+  }
+  const Function& parent =
+      Function::Handle(zone, RefOrderParentFunction(fun));
+  if (!parent.IsNull() && depth < kRefOrderMaxClosureDepth) {
+    RefOrderPrintFunctionName(zone, parent, printer, depth + 1);
+    printer->AddString(">");
+  }
+  printer->AddString(fun.name() == Symbols::AnonymousClosure().ptr()
+                         ? "<anonymous closure>"
+                         : fun.NameCString(Object::kInternalName));
+}
+
 const char* RefOrderFunctionKey(Zone* zone, const Function& fun) {
   ZoneTextBuffer printer(zone);
-  fun.PrintName(NameFormattingParams::DisambiguatedUnqualified(
-                    Object::NameVisibility::kInternalName),
-                &printer);
+  RefOrderPrintFunctionName(zone, fun, &printer);
   return OS::SCreate(zone, "%s|%s|%s",
                      RefOrderOwnerKey(zone, fun.ptr()->untag()->owner()),
                      printer.buffer(), Function::KindToCString(fun.kind()));

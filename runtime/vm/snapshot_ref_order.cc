@@ -9,7 +9,7 @@
 namespace dart {
 namespace snapshot_ref_order {
 
-const char kHeader[] = "# selfhost snapshot ref order v1\n";
+const char kHeader[] = "# selfhost snapshot ref order v2\n";
 
 namespace {
 
@@ -344,20 +344,36 @@ std::vector<size_t> ComputeOrder(const BaseOrder& base,
                                  Kind kind,
                                  const std::vector<std::string>& keys,
                                  size_t* matched) {
+  // Unmatched objects stay glued to the matched object before them in natural
+  // order. Moving them to the end instead shifts every object after their old
+  // place and moves their code away from the code that calls it, and one
+  // renamed closure then costs more patch bytes than the edit that renamed it.
   struct Item {
     long rank;
     size_t index;
+    // Position of this item among the matched objects in natural order.
+    size_t slot;
   };
   std::vector<Item> known;
+  // Unmatched indices in natural order. The ones following matched slot k are
+  // unknown[follow_begin[k], follow_begin[k + 1]) (or up to the end for the
+  // last slot); the ones before any matched object are
+  // unknown[0, follow_begin[0]) (or all of them when nothing matched).
   std::vector<size_t> unknown;
+  std::vector<size_t> follow_begin;
   for (size_t i = 0; i < keys.size(); i++) {
     const long rank = keys[i].empty() ? -1 : base.Rank(kind, keys[i]);
     if (rank < 0) {
       unknown.push_back(i);
     } else {
-      known.push_back({rank, i});
+      known.push_back({rank, i, known.size()});
+      follow_begin.push_back(unknown.size());
     }
   }
+  auto follow_end = [&](size_t slot) {
+    return (slot + 1 < follow_begin.size()) ? follow_begin[slot + 1]
+                                            : unknown.size();
+  };
   // Ranks are unique per kind, but break ties by index so the result never
   // depends on the sort implementation.
   std::sort(known.begin(), known.end(), [](const Item& a, const Item& b) {
@@ -365,8 +381,15 @@ std::vector<size_t> ComputeOrder(const BaseOrder& base,
   });
   std::vector<size_t> result;
   result.reserve(keys.size());
-  for (const Item& item : known) result.push_back(item.index);
-  for (const size_t index : unknown) result.push_back(index);
+  const size_t leading =
+      follow_begin.empty() ? unknown.size() : follow_begin[0];
+  for (size_t u = 0; u < leading; u++) result.push_back(unknown[u]);
+  for (const Item& item : known) {
+    result.push_back(item.index);
+    for (size_t u = follow_begin[item.slot]; u < follow_end(item.slot); u++) {
+      result.push_back(unknown[u]);
+    }
+  }
   if (matched != nullptr) *matched = known.size();
   return result;
 }
