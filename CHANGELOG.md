@@ -1,3 +1,27 @@
+## 3.14.2
+
+**Released on:** 2026-12-01
+
+This is a patch release that:
+
+- Fixes `Process.start` and `Process.run` failing with `ENOENT` on macOS
+  versions before macOS 26 when `executable` is a relative path containing
+  `/` which resolves against `workingDirectory`. (issue [#64956])
+
+[#64956]: https://github.com/dart-lang/sdk/issues/64956
+
+## 3.14.1
+
+**Released on:** 2026-11-17
+
+This is a patch release that:
+
+- Fixes an AOT compiler crash (`linearscan.cc: unreachable code`) when a
+  `final` local assigned in a pattern `switch` is captured by a closure.
+  (issue [#64917])
+
+[#64917]: https://github.com/dart-lang/sdk/issues/64917
+
 ## 3.14.0
 
 **Released on:** Unreleased
