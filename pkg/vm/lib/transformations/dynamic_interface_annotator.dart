@@ -203,6 +203,7 @@ void _addForwardedOverrides(
     coreTypes,
     dynModuleForwardedOverridePragmaName,
   );
+  final neverInline = pragmaConstant(coreTypes, 'vm:never-inline');
   final methods = [
     for (final node in spec.forwardedOverrides)
       if (node is Procedure &&
@@ -242,16 +243,12 @@ void _addForwardedOverrides(
       }
       final declared = hierarchy.getDispatchTarget(superclass, name);
       if (declared is! Procedure || declared.isAbstract) continue;
-      Procedure? given;
-      for (
-        Class? c = superclass;
-        c != null && c != declared.enclosingClass && given == null;
-        c = c.superclass
-      ) {
-        given = added[c]?[name];
-      }
+      final given = _givenTo(superclass, declared, added);
+      // Not inlined: a copy in the next class down would go on running after a
+      // patch replaces this one.
       final procedure = _forwardedOverride(cls, given ?? declared, hierarchy)
-        ..addAnnotation(ConstantExpression(pragma));
+        ..addAnnotation(ConstantExpression(pragma))
+        ..addAnnotation(ConstantExpression(neverInline));
       cls.addProcedure(procedure);
       own[name] = procedure;
     }
@@ -259,6 +256,60 @@ void _addForwardedOverrides(
 
   for (final library in libraries) {
     library.classes.toList().forEach(visit);
+  }
+  // A `super` call was resolved before there was one to call.
+  for (final library in libraries) {
+    library.accept(_SuperCallsToGiven(added));
+  }
+}
+
+/// The override [from] or a superclass of it was given, where that is nearer
+/// than [declared].
+Procedure? _givenTo(
+  Class from,
+  Member declared,
+  Map<Class, Map<Name, Procedure>> added,
+) {
+  for (
+    Class? c = from;
+    c != null && c != declared.enclosingClass;
+    c = c.superclass
+  ) {
+    if (added[c]?[declared.name] case final given?) return given;
+  }
+  return null;
+}
+
+class _SuperCallsToGiven extends RecursiveVisitor {
+  _SuperCallsToGiven(this.added);
+
+  final Map<Class, Map<Name, Procedure>> added;
+
+  Class? _superclass;
+
+  @override
+  void visitClass(Class node) {
+    _superclass = node.superclass;
+    super.visitClass(node);
+    _superclass = null;
+  }
+
+  @override
+  void visitSuperMethodInvocation(SuperMethodInvocation node) {
+    super.visitSuperMethodInvocation(node);
+    final from = _superclass;
+    if (from == null) return;
+    final given = _givenTo(from, node.interfaceTarget, added);
+    if (given != null) node.interfaceTarget = given;
+  }
+
+  @override
+  void visitSuperPropertyGet(SuperPropertyGet node) {
+    super.visitSuperPropertyGet(node);
+    final from = _superclass;
+    if (from == null) return;
+    final given = _givenTo(from, node.interfaceTarget, added);
+    if (given != null) node.interfaceTarget = given;
   }
 }
 

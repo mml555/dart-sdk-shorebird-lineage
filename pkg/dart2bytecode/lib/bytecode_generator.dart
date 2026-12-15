@@ -1800,6 +1800,12 @@ class BytecodeGenerator extends RecursiveVisitor {
     if (node == null) {
       return;
     }
+    // Shorebird: no instruction is emitted here, but what the code names would
+    // go to the constant pool, and the loader looks up everything in there. A
+    // release has no reason to have kept what only `if (kDebugMode)` uses.
+    if (asm.isUnreachable) {
+      return;
+    }
     final savedSourcePosition = asm.currentSourcePosition;
     final savedFlags = asm.currentSourcePositionFlags;
     _recordSourcePosition(node.fileOffset, 0);

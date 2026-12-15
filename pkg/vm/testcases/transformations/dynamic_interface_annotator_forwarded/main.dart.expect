@@ -11,15 +11,18 @@ class Empty extends lib::State<core::String> {
     : super lib::State::•()
     ;
   @#C5
+  @#C7
   method dispose() → void {
     super.{lib::State::dispose}();
   }
   @#C5
+  @#C7
   method didUpdate(covariant-by-declaration covariant-by-class core::String old) → void {
     super.{lib::State::didUpdate}(old);
   }
   @#C5
-  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::String by}) → core::int
+  @#C7
+  method measure(core::int width, {core::int times = #C8, required covariant-by-class core::String by}) → core::int
     return super.{lib::State::measure}(width, times: times, by: by);
 }
 class EmptySub extends self::EmptyMid {
@@ -27,15 +30,18 @@ class EmptySub extends self::EmptyMid {
     : super self::EmptyMid::•()
     ;
   @#C5
+  @#C7
   method dispose() → void {
     super.{self::EmptyMid::dispose}();
   }
   @#C5
+  @#C7
   method didUpdate(covariant-by-declaration covariant-by-class core::String old) → void {
     super.{self::EmptyMid::didUpdate}(old);
   }
   @#C5
-  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::String by}) → core::int
+  @#C7
+  method measure(core::int width, {core::int times = #C8, required covariant-by-class core::String by}) → core::int
     return super.{self::EmptyMid::measure}(width, times: times, by: by);
 }
 class EmptyMid extends lib::State<core::String> {
@@ -43,31 +49,36 @@ class EmptyMid extends lib::State<core::String> {
     : super lib::State::•()
     ;
   @#C5
+  @#C7
   method dispose() → void {
     super.{lib::State::dispose}();
   }
   @#C5
+  @#C7
   method didUpdate(covariant-by-declaration covariant-by-class core::String old) → void {
     super.{lib::State::didUpdate}(old);
   }
   @#C5
-  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::String by}) → core::int
+  @#C7
+  method measure(core::int width, {core::int times = #C8, required covariant-by-class core::String by}) → core::int
     return super.{lib::State::measure}(width, times: times, by: by);
 }
 class Own extends lib::State<core::String> {
   synthetic constructor •() → self::Own
     : super lib::State::•()
     ;
-  @#C7
+  @#C9
   method dispose() → void {
     super.{lib::State::dispose}();
   }
   @#C5
+  @#C7
   method didUpdate(covariant-by-declaration covariant-by-class core::String old) → void {
     super.{lib::State::didUpdate}(old);
   }
   @#C5
-  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::String by}) → core::int
+  @#C7
+  method measure(core::int width, {core::int times = #C8, required covariant-by-class core::String by}) → core::int
     return super.{lib::State::measure}(width, times: times, by: by);
 }
 class OwnSub extends self::Own {
@@ -75,15 +86,18 @@ class OwnSub extends self::Own {
     : super self::Own::•()
     ;
   @#C5
+  @#C7
   method dispose() → void {
     super.{self::Own::dispose}();
   }
   @#C5
+  @#C7
   method didUpdate(covariant-by-declaration covariant-by-class core::String old) → void {
     super.{self::Own::didUpdate}(old);
   }
   @#C5
-  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::String by}) → core::int
+  @#C7
+  method measure(core::int width, {core::int times = #C8, required covariant-by-class core::String by}) → core::int
     return super.{self::Own::measure}(width, times: times, by: by);
 }
 class Generic<E extends core::Object? = dynamic> extends lib::State<core::List<self::Generic::E%>> {
@@ -91,15 +105,18 @@ class Generic<E extends core::Object? = dynamic> extends lib::State<core::List<s
     : super lib::State::•()
     ;
   @#C5
+  @#C7
   method dispose() → void {
     super.{lib::State::dispose}();
   }
   @#C5
+  @#C7
   method didUpdate(covariant-by-declaration covariant-by-class core::List<self::Generic::E%> old) → void {
     super.{lib::State::didUpdate}(old);
   }
   @#C5
-  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::List<self::Generic::E%> by}) → core::int
+  @#C7
+  method measure(core::int width, {core::int times = #C8, required covariant-by-class core::List<self::Generic::E%> by}) → core::int
     return super.{lib::State::measure}(width, times: times, by: by);
 }
 abstract class Mixed extends lib::State<core::String> /*isMixinDeclaration*/  {
@@ -109,15 +126,18 @@ class WithMixed extends self::_WithMixed&State&Mixed {
     : super self::_WithMixed&State&Mixed::•()
     ;
   @#C5
+  @#C7
   method dispose() → void {
     super.{lib::State::dispose}();
   }
   @#C5
+  @#C7
   method didUpdate(covariant-by-declaration covariant-by-class core::String old) → void {
     super.{lib::State::didUpdate}(old);
   }
   @#C5
-  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::String by}) → core::int
+  @#C7
+  method measure(core::int width, {core::int times = #C8, required covariant-by-class core::String by}) → core::int
     return super.{lib::State::measure}(width, times: times, by: by);
 }
 mixin class MixinClass extends core::Object {
@@ -130,9 +150,9 @@ abstract class Implements extends core::Object implements lib::State<core::Strin
     : super core::Object::•()
     ;
 }
-@#C9
+@#C11
 class Unrelated extends core::Object {
-  @#C9
+  @#C11
   synthetic constructor •() → self::Unrelated
     : super core::Object::•()
     ;
@@ -149,8 +169,10 @@ constants  {
   #C3 = core::pragma {name:#C1, options:#C2}
   #C4 = "dyn-module:forwarded-override"
   #C5 = core::pragma {name:#C4, options:#C2}
-  #C6 = 2
-  #C7 = core::_Override {}
-  #C8 = "dyn-module:callable"
-  #C9 = core::pragma {name:#C8, options:#C2}
+  #C6 = "vm:never-inline"
+  #C7 = core::pragma {name:#C6, options:#C2}
+  #C8 = 2
+  #C9 = core::_Override {}
+  #C10 = "dyn-module:callable"
+  #C11 = core::pragma {name:#C10, options:#C2}
 }
