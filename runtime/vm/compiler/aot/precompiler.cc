@@ -1590,6 +1590,16 @@ bool Precompiler::IsRouteBSdkNameLookup(const Function& function) {
   return !Library::IsPrivate(name);
 }
 
+// A small member (`Duration.inMilliseconds`, `String.codeUnitAt`) is inlined
+// at every call compiled code makes of it and then has no code of its own,
+// so a patch would find nothing to call in a release that plainly uses it.
+// Compile it as well.
+void Precompiler::AddInlinedRouteBSdk(const Function& function) {
+  if (IsRouteBSdkNameLookup(function) && !function.is_abstract()) {
+    AddFunction(function, "route b inlined sdk");
+  }
+}
+
 void Precompiler::AddFunction(const Function& function,
                               const char* retain_reason) {
   ASSERT(!function.is_abstract());

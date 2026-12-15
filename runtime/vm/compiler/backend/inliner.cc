@@ -1559,6 +1559,12 @@ class CallSiteInliner : public ValueObject {
                                      call_data->call->source()),
               call_data->call->GetBlock()->try_index());
         }
+#if defined(DART_PRECOMPILER)
+        // SELFHOST (Route B): see Precompiler::AddInlinedRouteBSdk.
+        if (inliner_->precompiler_ != nullptr) {
+          inliner_->precompiler_->AddInlinedRouteBSdk(callee_graph->function());
+        }
+#endif
         TRACE_INLINING(THR_Print("     Success\n"));
         TRACE_INLINING(THR_Print(
             "       with reason %s, code size %" Pd ", call sites: %" Pd "\n",

@@ -248,6 +248,10 @@ bool AotCallSpecializer::TryInlineFieldAccess(StaticCallInstr* call) {
     if (should_clone_fields_) {
       field = field.CloneFromOriginal();
     }
+    // SELFHOST (Route B): see Precompiler::AddInlinedRouteBSdk.
+    if (precompiler_ != nullptr) {
+      precompiler_->AddInlinedRouteBSdk(call->function());
+    }
     InlineImplicitInstanceGetter(call, field);
     return true;
   }
