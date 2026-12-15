@@ -1290,7 +1290,24 @@ ObjectPtr BytecodeReaderHelper::ReadObjectContents(uint32_t header) {
           return thread_->bytecode_loader()->GetExpressionEvaluationFunction();
         }
         FunctionPtr function = Function::null();
-        ErrorPtr finalize_err = is_constructor
+        bool allocates = is_constructor;
+#if defined(DART_PRECOMPILED_RUNTIME)
+        // A factory is a constructor too, but calling one does not allocate
+        // its class. In AOT that matters: gen_snapshot marks as
+        // allocate-finalized only the classes it saw allocated, which an
+        // abstract class never is, and asking for one it did not mark is
+        // UNREACHABLE. `Map` (a map literal calls its factory), `Future`,
+        // `Timer`, `Completer` and `RegExp` are such classes.
+        if (is_constructor) {
+          const ErrorPtr err = cls.EnsureIsFinalized(thread_);
+          if (err == Error::null()) {
+            function = Resolver::ResolveFunction(Z, cls, name);
+            allocates = function == Function::null() ||
+                        !Function::Handle(Z, function).IsFactory();
+          }
+        }
+#endif  // defined(DART_PRECOMPILED_RUNTIME)
+        ErrorPtr finalize_err = allocates
                                     ? cls.EnsureIsAllocateFinalized(thread_)
                                     : cls.EnsureIsFinalized(thread_);
         if (finalize_err != Error::null()) {

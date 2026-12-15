@@ -879,7 +879,11 @@ DEFINE_NATIVE_ENTRY(Internal_attachBytecodeToFunction, 0, 3) {
   // the interpreter executes the attached bytecode correctly and every Dart-side
   // call shape is simply bound to the old code. If it prints OLD, the attach
   // changed state that nothing consults.
-  {
+  //
+  // Only a target that takes nothing can be called this way: the interpreter's
+  // prologue for optional, named or type parameters reads the arguments it is
+  // promised, and aborts the process when there are none.
+  if (target.NumParameters() == 0 && !target.IsGeneric()) {
     const auto& result =
         Object::Handle(zone, DartEntry::InvokeFunction(target, Object::empty_array()));
     if (result.IsError()) {
