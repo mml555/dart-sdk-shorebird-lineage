@@ -1,0 +1,1 @@
+{"extendable":[],"can-be-overridden":[],"callable":[{"library":"file:pkg/vm/testcases/transformations/dynamic_interface_annotator_forwarded/main.dart","class":"Unrelated"},{"library":"file:pkg/vm/testcases/transformations/dynamic_interface_annotator_forwarded/main.dart","class":"Unrelated","member":""}],"callable-if-used":[],"can-be-used-as-type":[],"dynamically-callable":[]}

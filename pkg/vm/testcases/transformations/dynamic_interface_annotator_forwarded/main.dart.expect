@@ -1,0 +1,156 @@
+@#C3
+library #lib;
+import self as self;
+import "lib.dart" as lib;
+import "dart:core" as core;
+
+import "file:pkg/vm/testcases/transformations/dynamic_interface_annotator_forwarded/lib.dart";
+
+class Empty extends lib::State<core::String> {
+  synthetic constructor •() → self::Empty
+    : super lib::State::•()
+    ;
+  @#C5
+  method dispose() → void {
+    super.{lib::State::dispose}();
+  }
+  @#C5
+  method didUpdate(covariant-by-declaration covariant-by-class core::String old) → void {
+    super.{lib::State::didUpdate}(old);
+  }
+  @#C5
+  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::String by}) → core::int
+    return super.{lib::State::measure}(width, times: times, by: by);
+}
+class EmptySub extends self::EmptyMid {
+  synthetic constructor •() → self::EmptySub
+    : super self::EmptyMid::•()
+    ;
+  @#C5
+  method dispose() → void {
+    super.{self::EmptyMid::dispose}();
+  }
+  @#C5
+  method didUpdate(covariant-by-declaration covariant-by-class core::String old) → void {
+    super.{self::EmptyMid::didUpdate}(old);
+  }
+  @#C5
+  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::String by}) → core::int
+    return super.{self::EmptyMid::measure}(width, times: times, by: by);
+}
+class EmptyMid extends lib::State<core::String> {
+  synthetic constructor •() → self::EmptyMid
+    : super lib::State::•()
+    ;
+  @#C5
+  method dispose() → void {
+    super.{lib::State::dispose}();
+  }
+  @#C5
+  method didUpdate(covariant-by-declaration covariant-by-class core::String old) → void {
+    super.{lib::State::didUpdate}(old);
+  }
+  @#C5
+  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::String by}) → core::int
+    return super.{lib::State::measure}(width, times: times, by: by);
+}
+class Own extends lib::State<core::String> {
+  synthetic constructor •() → self::Own
+    : super lib::State::•()
+    ;
+  @#C7
+  method dispose() → void {
+    super.{lib::State::dispose}();
+  }
+  @#C5
+  method didUpdate(covariant-by-declaration covariant-by-class core::String old) → void {
+    super.{lib::State::didUpdate}(old);
+  }
+  @#C5
+  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::String by}) → core::int
+    return super.{lib::State::measure}(width, times: times, by: by);
+}
+class OwnSub extends self::Own {
+  synthetic constructor •() → self::OwnSub
+    : super self::Own::•()
+    ;
+  @#C5
+  method dispose() → void {
+    super.{self::Own::dispose}();
+  }
+  @#C5
+  method didUpdate(covariant-by-declaration covariant-by-class core::String old) → void {
+    super.{self::Own::didUpdate}(old);
+  }
+  @#C5
+  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::String by}) → core::int
+    return super.{self::Own::measure}(width, times: times, by: by);
+}
+class Generic<E extends core::Object? = dynamic> extends lib::State<core::List<self::Generic::E%>> {
+  synthetic constructor •() → self::Generic<self::Generic::E%>
+    : super lib::State::•()
+    ;
+  @#C5
+  method dispose() → void {
+    super.{lib::State::dispose}();
+  }
+  @#C5
+  method didUpdate(covariant-by-declaration covariant-by-class core::List<self::Generic::E%> old) → void {
+    super.{lib::State::didUpdate}(old);
+  }
+  @#C5
+  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::List<self::Generic::E%> by}) → core::int
+    return super.{lib::State::measure}(width, times: times, by: by);
+}
+abstract class Mixed extends lib::State<core::String> /*isMixinDeclaration*/  {
+}
+class WithMixed extends self::_WithMixed&State&Mixed {
+  synthetic constructor •() → self::WithMixed
+    : super self::_WithMixed&State&Mixed::•()
+    ;
+  @#C5
+  method dispose() → void {
+    super.{lib::State::dispose}();
+  }
+  @#C5
+  method didUpdate(covariant-by-declaration covariant-by-class core::String old) → void {
+    super.{lib::State::didUpdate}(old);
+  }
+  @#C5
+  method measure(core::int width, {core::int times = #C6, required covariant-by-class core::String by}) → core::int
+    return super.{lib::State::measure}(width, times: times, by: by);
+}
+mixin class MixinClass extends core::Object {
+  synthetic constructor •() → self::MixinClass
+    : super core::Object::•()
+    ;
+}
+abstract class Implements extends core::Object implements lib::State<core::String> {
+  synthetic constructor •() → self::Implements
+    : super core::Object::•()
+    ;
+}
+@#C9
+class Unrelated extends core::Object {
+  @#C9
+  synthetic constructor •() → self::Unrelated
+    : super core::Object::•()
+    ;
+}
+abstract class _WithMixed&State&Mixed extends lib::State<core::String> implements self::Mixed /*isAnonymousMixin,isEliminatedMixin*/  {
+  synthetic constructor •() → self::_WithMixed&State&Mixed
+    : super lib::State::•()
+    ;
+}
+static method main() → dynamic {}
+constants  {
+  #C1 = "dyn-module:replaceable"
+  #C2 = null
+  #C3 = core::pragma {name:#C1, options:#C2}
+  #C4 = "dyn-module:forwarded-override"
+  #C5 = core::pragma {name:#C4, options:#C2}
+  #C6 = 2
+  #C7 = core::_Override {}
+  #C8 = "dyn-module:callable"
+  #C9 = core::pragma {name:#C8, options:#C2}
+}

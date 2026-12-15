@@ -1,0 +1,21 @@
+library;
+import self as self;
+import "dart:core" as core;
+
+abstract class State<T extends core::Object? = dynamic> extends core::Object {
+  synthetic constructor •() → self::State<self::State::T%>
+    : super core::Object::•()
+    ;
+  method dispose() → void {}
+  method didUpdate(covariant-by-declaration covariant-by-class self::State::T% old) → void {}
+  method measure(core::int width, {core::int times = #C1, required covariant-by-class self::State::T% by}) → core::int
+    return width.{core::num::*}(times){(core::num) → core::int};
+}
+class Other extends self::State<core::int> {
+  synthetic constructor •() → self::Other
+    : super self::State::•()
+    ;
+}
+constants  {
+  #C1 = 2
+}

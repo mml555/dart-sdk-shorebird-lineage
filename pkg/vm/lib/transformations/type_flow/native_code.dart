@@ -13,7 +13,6 @@ import 'package:kernel/library_index.dart' show LibraryIndex;
 
 import 'calls.dart';
 import 'types.dart';
-
 import 'package:vm/modular/transformations/pragma.dart';
 
 abstract class EntryPointsListener {

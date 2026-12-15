@@ -36,6 +36,7 @@ const dynModuleCallablePragmaName = "dyn-module:callable";
 const dynModuleImplicitlyCallablePragmaName = "dyn-module:implicitly-callable";
 const dynModuleCallableIfUsedPragmaName = "dyn-module:callable-if-used";
 const dynModuleReplaceablePragmaName = "dyn-module:replaceable";
+const dynModuleForwardedOverridePragmaName = "dyn-module:forwarded-override";
 const dynModuleCanBeUsedAsTypePragmaName = "dyn-module:can-be-used-as-type";
 const dynModuleEntryPointPragmaName = "dyn-module:entry-point";
 const dynModuleDynamicallyCallablePragmaName =
