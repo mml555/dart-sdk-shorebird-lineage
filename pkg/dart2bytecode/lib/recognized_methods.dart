@@ -53,6 +53,27 @@ class RecognizedMethods {
       type ==
       staticTypeContext.typeEnvironment.coreTypes.doubleNonNullableRawType;
 
+  /// The largest integer up to which every integer is a double exactly.
+  static const _maxExactInt = 1 << 53;
+
+  /// The value of the integer literal or constant [expr] as a double, or null
+  /// when it is not one or a double cannot hold it exactly.
+  ///
+  /// An integer written next to a double, as in `width - 40`, stays an integer:
+  /// the operator takes a `num`. The operators of `double` and `int` convert it
+  /// with `toDouble()` before doing anything else, so an operator that has an
+  /// opcode for doubles can be given the converted value.
+  static double? asDoubleLiteral(Expression expr) {
+    final value = switch (expr) {
+      IntLiteral() => expr.value,
+      ConstantExpression(constant: IntConstant(:final value)) => value,
+      _ => null,
+    };
+    return value == null || value > _maxExactInt || value < -_maxExactInt
+        ? null
+        : value.toDouble();
+  }
+
   Opcode? specializedBytecodeFor(InstanceInvocationExpression node) {
     final args = node.arguments;
     if (args.named.isNotEmpty) {
@@ -104,7 +125,8 @@ class RecognizedMethods {
     if (isInt(aType) && isInt(bType)) {
       return binaryIntOps[selector];
     }
-    if (isDouble(aType) && isDouble(bType)) {
+    if ((isDouble(aType) && (isDouble(bType) || asDoubleLiteral(b) != null)) ||
+        (isDouble(bType) && asDoubleLiteral(a) != null)) {
       return binaryDoubleOps[selector];
     }
     return null;

@@ -61,8 +61,10 @@ final ArgParser _argParser = ArgParser(allowTrailingOptions: true)
   // replacement binds against.
   ..addOption(
     'patched-verification-dill',
-    help: 'Path to a --no-aot kernel of the PATCHED sources, used only '
-        'to verify direct-super sites',
+    help:
+        'Path to a --no-aot kernel of the PATCHED sources, used only '
+        'to verify direct-super sites (shorebird:direct-super and '
+        'shorebird:direct-super-args)',
   )
   ..addOption(
     'depfile-target',
@@ -195,8 +197,7 @@ Future<void> main(List<String> arguments) async {
 Future<int> runCompilerWithCommandLineArguments(List<String> arguments) async {
   final ArgResults options = _argParser.parse(arguments);
   final String? platformKernel = options['platform'];
-  bg.shorebirdPatchedVerificationDill =
-      options['patched-verification-dill'];
+  bg.shorebirdPatchedVerificationDill = options['patched-verification-dill'];
   bg.shorebirdPlatformDillForVerification = platformKernel;
 
   if (options['help']) {

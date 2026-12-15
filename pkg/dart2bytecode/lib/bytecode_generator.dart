@@ -54,6 +54,7 @@ import 'object_table.dart'
         topLevelClassName;
 import 'options.dart' show BytecodeOptions;
 import 'recognized_methods.dart' show RecognizedMethods;
+import 'shorebird_super_args.dart';
 import 'source_positions.dart'
     show
         LineStarts,
@@ -445,7 +446,11 @@ class BytecodeGenerator extends RecursiveVisitor {
   //
   // Recognised by PRAGMA, not by a magic identifier: a spelling carries no
   // authority and the producer's chosen name must not be the contract.
-  bool _shorebirdDirectSuper(Member member) {
+  //
+  // Returns the pragma's name, or null. `shorebird:direct-super` is a call with
+  // no arguments; `shorebird:direct-super-args` is a call with arguments or a
+  // getter (see [_genShorebirdDirectSuper]).
+  String? _shorebirdDirectSuper(Member member) {
     for (final annotation in member.annotations) {
       if (annotation is! ConstantExpression) continue;
       final constant = annotation.constant;
@@ -456,12 +461,16 @@ class BytecodeGenerator extends RecursiveVisitor {
       // The pragma's NAME field only: `@pragma('other', 'shorebird:direct-super')`
       // carries the string as its options and must not be diverted here.
       final name = constant.fieldValues[coreTypes.pragmaName.fieldReference];
-      if (name is StringConstant && name.value == 'shorebird:direct-super') {
-        return true;
+      if (name is StringConstant &&
+          (name.value == _directSuper || name.value == _directSuperArgs)) {
+        return name.value;
       }
     }
-    return false;
+    return null;
   }
+
+  static const _directSuper = 'shorebird:direct-super';
+  static const _directSuperArgs = 'shorebird:direct-super-args';
 
   Never _superRefusal(String why) =>
       throw 'Route B direct-super intrinsic refused: $why';
@@ -474,8 +483,21 @@ class BytecodeGenerator extends RecursiveVisitor {
   // where TFA has been measured to erase it.
   //
   // No virtual fallback on any path.
-  void _genShorebirdDirectSuper(StaticInvocation node, Arguments args) {
-    if (args.positional.length != 11 ||
+  //
+  // WITH [extended], TWO MORE ARGUMENTS: the target's parameter shape in the
+  // RELEASE'S AOT KERNEL, and the call's own arguments as a record whose first
+  // field is a filler, `(0, a, b: c)` (a record of one positional needs a
+  // trailing comma the source may already have). The shape is compared with
+  // the target here, because a tree shaker that dropped a parameter from the
+  // release's function would leave this call pushing one argument too many. The
+  // arguments are compared one by one with the patched call's, see
+  // `shorebird_super_args.dart`. A getter is the same with no arguments.
+  void _genShorebirdDirectSuper(
+    StaticInvocation node,
+    Arguments args, {
+    required bool extended,
+  }) {
+    if (args.positional.length != (extended ? 13 : 11) ||
         args.named.isNotEmpty ||
         args.types.isNotEmpty) {
       _superRefusal('malformed intrinsic call');
@@ -587,34 +609,97 @@ class BytecodeGenerator extends RecursiveVisitor {
       }
     }
     if (vOrigin == null) {
-      _superRefusal('no $originMemberKind named $originMemberName in '
-          '$originClassName in the patched verification kernel');
+      _superRefusal(
+        'no $originMemberKind named $originMemberName in '
+        '$originClassName in the patched verification kernel',
+      );
     }
 
-    final finder = ShorebirdSuperSiteAt(siteOffset);
+    final isGetter = extended && expectedKind == ProcedureKind.Getter.name;
+    final RecordLiteral? given;
+    if (extended) {
+      final record = args.positional[12];
+      if (record is! RecordLiteral || record.positional.isEmpty) {
+        _superRefusal(
+          'the arguments are not a plain list (named arguments '
+          'that are not in alphabetical order are evaluated out of line)',
+        );
+      }
+      given = record;
+    } else {
+      given = null;
+    }
+
+    final finder = ShorebirdSuperSiteAt(siteOffset, getter: isGetter);
     vOrigin.function.accept(finder);
     final site = finder.found;
     if (site == null) {
-      _superRefusal('no super invocation at offset $siteOffset in '
-          '$originClassName.$originMemberName (patched kernel)');
+      _superRefusal(
+        'no super ${isGetter ? 'getter read' : 'invocation'} at offset $siteOffset in '
+        '$originClassName.$originMemberName (patched kernel)',
+      );
     }
     if (finder.count != 1) {
-      _superRefusal('${finder.count} super invocations share offset $siteOffset');
+      _superRefusal(
+        '${finder.count} super invocations share offset $siteOffset',
+      );
     }
-    if (site.name.text != memberName) {
-      _superRefusal('site at $siteOffset invokes ${site.name.text}, '
-          'not $memberName');
+    final siteName = switch (site) {
+      SuperMethodInvocation() => site.name.text,
+      SuperPropertyGet() => site.name.text,
+      _ => null,
+    };
+    if (siteName != memberName) {
+      _superRefusal('site at $siteOffset invokes $siteName, not $memberName');
     }
     // The shape check, read from the PATCHED body -- the only body that is the
     // one being lowered. TFA rewrites arguments away in the AOT kernel and the
     // release body is a different source version entirely.
-    final siteArgs = site.arguments;
-    if (siteArgs.positional.isNotEmpty ||
+    final siteArgs = site is SuperMethodInvocation
+        ? site.arguments
+        : Arguments(ExpressionList.empty);
+    if (given != null) {
+      final positional = given.positional.skip(1).toList();
+      final siteNamed = {for (final n in siteArgs.named) n.name: n.value};
+      if (siteArgs.types.isNotEmpty) {
+        _superRefusal('super.$memberName has type arguments');
+      }
+      if (positional.length != siteArgs.positional.length ||
+          given.named.length != siteNamed.length) {
+        _superRefusal(
+          'super.$memberName is called with '
+          '${siteArgs.positional.length} positional and ${siteNamed.length} '
+          'named argument(s) in the patched kernel, not '
+          '${positional.length} and ${given.named.length}',
+        );
+      }
+      for (var i = 0; i < positional.length; i++) {
+        final problem = shorebirdArgumentMismatch(
+          siteArgs.positional[i],
+          positional[i],
+          receiver.variable,
+        );
+        if (problem != null) {
+          _superRefusal('argument ${i + 1} of super.$memberName: $problem');
+        }
+      }
+      for (final n in given.named) {
+        final siteValue = siteNamed[n.name];
+        final problem = siteValue == null
+            ? 'the patched call does not pass it'
+            : shorebirdArgumentMismatch(siteValue, n.value, receiver.variable);
+        if (problem != null) {
+          _superRefusal('argument `${n.name}` of super.$memberName: $problem');
+        }
+      }
+    } else if (siteArgs.positional.isNotEmpty ||
         siteArgs.named.isNotEmpty ||
         siteArgs.types.isNotEmpty) {
-      _superRefusal('super.$memberName takes arguments '
-          '(${siteArgs.positional.length} positional, '
-          '${siteArgs.named.length} named, ${siteArgs.types.length} type)');
+      _superRefusal(
+        'super.$memberName takes arguments '
+        '(${siteArgs.positional.length} positional, '
+        '${siteArgs.named.length} named, ${siteArgs.types.length} type)',
+      );
     }
 
     final vSuper = vCls.superclass;
@@ -626,15 +711,20 @@ class BytecodeGenerator extends RecursiveVisitor {
       Name(memberName, memberName.startsWith('_') ? vLib : null),
     );
     if (vResolved is! Procedure) {
-      _superRefusal('no dispatch target for $memberName above $originClassName '
-          'in the patched kernel');
+      _superRefusal(
+        'no dispatch target for $memberName above $originClassName '
+        'in the patched kernel',
+      );
     }
-    // A zero-argument super METHOD call only. A getter would be lowered as a
-    // plain call and lose the step that calls its result.
-    if (vResolved.kind != ProcedureKind.Method || vResolved.isAbstract) {
-      _superRefusal('the patched super target $memberName is not a concrete '
-          'method (${vResolved.kind.name}'
-          '${vResolved.isAbstract ? ', abstract' : ''})');
+    // The kind must be the one the site was read as: a getter lowered as a
+    // plain call would lose the step that calls its result.
+    final wantedKind = isGetter ? ProcedureKind.Getter : ProcedureKind.Method;
+    if (vResolved.kind != wantedKind || vResolved.isAbstract) {
+      _superRefusal(
+        'the patched super target $memberName is not a concrete '
+        '${isGetter ? 'getter' : 'method'} (${vResolved.kind.name}'
+        '${vResolved.isAbstract ? ', abstract' : ''})',
+      );
     }
 
     final expected = <Object>[
@@ -651,9 +741,11 @@ class BytecodeGenerator extends RecursiveVisitor {
     ].join('|');
     final patchedFingerprint = print4(vResolved);
     if (patchedFingerprint != expected) {
-      _superRefusal('the PATCHED kernel resolves a different super target than '
-          'the analysis authorized\n      expected $expected\n      patched  '
-          '$patchedFingerprint');
+      _superRefusal(
+        'the PATCHED kernel resolves a different super target than '
+        'the analysis authorized\n      expected $expected\n      patched  '
+        '$patchedFingerprint',
+      );
     }
 
     // ---- 4. BINDING UNIVERSE: the RELEASE import kernel -------------------
@@ -693,13 +785,17 @@ class BytecodeGenerator extends RecursiveVisitor {
     final receiverType = fn.positionalParameters.first.type;
     if (receiverType is InterfaceType) {
       if (receiverType.classNode != rCls) {
-        _superRefusal('the entry point receives '
-            '${receiverType.classNode.name}, not the origin class '
-            '$originClassName');
+        _superRefusal(
+          'the entry point receives '
+          '${receiverType.classNode.name}, not the origin class '
+          '$originClassName',
+        );
       }
     } else if (receiverType is! DynamicType) {
-      _superRefusal('the entry point receiver type $receiverType names no '
-          'class to check the origin against');
+      _superRefusal(
+        'the entry point receiver type $receiverType names no '
+        'class to check the origin against',
+      );
     }
     final rSuper = rCls.superclass;
     if (rSuper == null) {
@@ -710,31 +806,73 @@ class BytecodeGenerator extends RecursiveVisitor {
       Name(memberName, memberName.startsWith('_') ? rLib : null),
     );
     if (resolved is! Procedure) {
-      _superRefusal('no dispatch target for $memberName above $originClassName '
-          'in the release kernel');
+      _superRefusal(
+        'no dispatch target for $memberName above $originClassName '
+        'in the release kernel',
+      );
     }
-    if (resolved.kind != ProcedureKind.Method || resolved.isAbstract) {
-      _superRefusal('the release super target $memberName is not a concrete '
-          'method (${resolved.kind.name}'
-          '${resolved.isAbstract ? ', abstract' : ''})');
+    if (resolved.kind != wantedKind || resolved.isAbstract) {
+      _superRefusal(
+        'the release super target $memberName is not a concrete '
+        '${isGetter ? 'getter' : 'method'} (${resolved.kind.name}'
+        '${resolved.isAbstract ? ', abstract' : ''})',
+      );
     }
     final releaseFingerprint = print4(resolved);
     if (releaseFingerprint != expected) {
       // Verification success must not authorize an unrelated release Procedure.
-      _superRefusal('the RELEASE kernel resolves a different super target than '
-          'the analysis authorized\n      expected $expected\n      release  '
-          '$releaseFingerprint');
+      _superRefusal(
+        'the RELEASE kernel resolves a different super target than '
+        'the analysis authorized\n      expected $expected\n      release  '
+        '$releaseFingerprint',
+      );
+    }
+
+    if (given != null) {
+      // The release's function must take what is about to be pushed: the
+      // parameters its source declares (so nothing was shaken away), and a
+      // count and names its own parameter list accepts.
+      final function = resolved.function;
+      final declared = shorebirdParameterShape(function);
+      final compiled = literal(11);
+      if (declared != compiled) {
+        _superRefusal(
+          'the release compiled super.$memberName with parameters '
+          '$compiled, and its source declares $declared',
+        );
+      }
+      final count = given.positional.length - 1;
+      final names = {for (final n in given.named) n.name};
+      final takes = {for (final p in function.namedParameters) p.parameterName};
+      final required = {
+        for (final p in function.namedParameters)
+          if (p.isRequired) p.parameterName,
+      };
+      if (function.typeParameters.isNotEmpty ||
+          count < function.requiredParameterCount ||
+          count > function.positionalParameters.length ||
+          !takes.containsAll(names) ||
+          !names.containsAll(required)) {
+        _superRefusal(
+          'the release super target $memberName does not take '
+          'these arguments ($declared)',
+        );
+      }
     }
 
     // HARNESS DIAGNOSTIC. What was rediscovered and what was selected, so a probe
     // can observe the intermediate steps instead of inferring them from the
     // final value. Throwaway, like the rest of 0015.
-    print('ROUTE_B_SUPER: rediscovered site=$siteOffset member=$memberName '
-        'in $originClassName.$originMemberName');
+    print(
+      'ROUTE_B_SUPER: rediscovered site=$siteOffset member=$memberName '
+      'in $originClassName.$originMemberName',
+    );
     print('ROUTE_B_SUPER: patched verifier agrees  $patchedFingerprint');
     print('ROUTE_B_SUPER: release binder  agrees  $releaseFingerprint');
-    print('ROUTE_B_SUPER: binding to RELEASE procedure owner='
-        '${resolved.enclosingClass?.name}');
+    print(
+      'ROUTE_B_SUPER: binding to RELEASE procedure owner='
+      '${resolved.enclosingClass?.name}',
+    );
     print('ROUTE_B_SUPER: emitting receiver-taking direct call');
 
     final noArgs = Arguments(ExpressionList.empty)..parent = node;
@@ -749,8 +887,34 @@ class BytecodeGenerator extends RecursiveVisitor {
         message: symbolForTypeCast,
       );
     }
-    _genDirectCallWithArgs(resolved, noArgs,
-        hasReceiver: true, isUnchecked: true, node: node);
+    if (given == null) {
+      _genDirectCallWithArgs(
+        resolved,
+        noArgs,
+        hasReceiver: true,
+        isUnchecked: true,
+        node: node,
+      );
+      return;
+    }
+    final positional = given.positional.skip(1).toList();
+    for (final e in positional) {
+      _generateNode(e);
+    }
+    for (final n in given.named) {
+      _generateNode(n.value);
+    }
+    final total = 1 + positional.length + given.named.length;
+    _genDirectCall(
+      resolved,
+      objectTable.getArgDescHandle(total, 0, [
+        for (final n in given.named) n.name,
+      ]),
+      total,
+      isGet: isGetter,
+      isUnchecked: true,
+      node: node,
+    );
   }
   // ---- end Route B 0015 --------------------------------------------------
 
@@ -1038,8 +1202,8 @@ class BytecodeGenerator extends RecursiveVisitor {
           if (dynModuleEntryPoint != null) {
             throw 'Duplicate Dynamic Module Entry Points: $dynModuleEntryPoint and $member';
           }
-          // Route B (selfhost), G3.7: ANY number of REQUIRED POSITIONAL
-          // parameters.
+          // Route B (selfhost): ANY parameter list. G3.7 allowed any number of
+          // REQUIRED POSITIONAL parameters, and that step is recorded here.
           //
           // The narrowing this removes was deliberate, so removing it has to be
           // too. Upstream allowed zero. Patch 0004 relaxed it to "zero or one",
@@ -1055,34 +1219,29 @@ class BytecodeGenerator extends RecursiveVisitor {
           // methods unpatchable: 33.2 % structural reach, and parameters appear in
           // 6 of 10 real patches.
           //
-          // WHAT STAYS REFUSED, each for its own reason:
-          //   * non-static           a dynamic module entry point is resolved
-          //                          without a receiver; instance-ness needs a
-          //                          different resolution path.
-          //   * type parameters      generic instantiation is not carried by the
-          //                          payload.
-          //   * named parameters     the call site passes them through an
-          //                          ArgumentsDescriptor whose names must match;
-          //                          not exercised, so not allowed.
-          //   * optional positionals their default values live in the AOT
-          //                          function the replacement stands in for, and
-          //                          nothing carries them across yet. This is why
-          //                          the test is requiredParameterCount ==
-          //                          positionalParameters.length rather than a
-          //                          bare length check.
+          // OPTIONAL, NAMED AND TYPE PARAMETERS were refused until 2026-12 and
+          // are ordinary now. The AOT caller of a function that has any of
+          // them always loads its ArgumentsDescriptor
+          // (`Function::PrologueNeedsArgumentsDescriptor`), the interpreter's
+          // entry reads that descriptor, and `_genPrologue` already emits the
+          // copy of optional parameters, their DEFAULTS FROM THIS SOURCE, and
+          // the check of function type arguments. So an omitted argument takes
+          // the patch's default. What does not go through this prologue is a
+          // closure the release compiled (a tear-off, a dynamic call): it
+          // fills in the RELEASE's defaults and passes every argument. The
+          // analyzer refuses a changed default where one can exist.
+          //
+          // WHAT STAYS REFUSED: a member that is not static. A dynamic module
+          // entry point is resolved without a receiver; instance-ness needs a
+          // different resolution path.
           //
           // Still no receiver intrinsic and no VM change: the AOT call site
           // already pushes (receiver, a, b, ...) per its own ArgumentsDescriptor,
           // and what this answers is whether the interpreted entry point binds
           // them positionally as they arrive.
-          if (!(member is Procedure &&
-              member.isStatic &&
-              function.typeParameters.isEmpty &&
-              function.requiredParameterCount ==
-                  function.positionalParameters.length &&
-              function.namedParameters.isEmpty)) {
-            throw 'Dynamic Module Entry Point should be a static method with '
-                'only required positional parameters: $member';
+          if (!(member is Procedure && member.isStatic)) {
+            throw 'Dynamic Module Entry Point should be a static method: '
+                '$member';
           }
           dynModuleEntryPoint = member;
           bytecodeComponent.dynModuleEntryPoint = objectTable.getHandle(member);
@@ -3640,6 +3799,16 @@ class BytecodeGenerator extends RecursiveVisitor {
     _genDirectCall(mapFromLiteral, objectTable.getArgDescHandle(1, 2), 2);
   }
 
+  /// An operand of a double opcode, which may be an integer literal.
+  void _genDoubleOperand(Expression node) {
+    final value = RecognizedMethods.asDoubleLiteral(node);
+    if (value == null) {
+      _generateNode(node);
+    } else {
+      asm.emitPushConstant(cp.addObjectRef(new DoubleConstant(value)));
+    }
+  }
+
   void _genMethodInvocationUsingSpecializedBytecode(
     Opcode opcode,
     InstanceInvocationExpression node,
@@ -3673,6 +3842,10 @@ class BytecodeGenerator extends RecursiveVisitor {
       case Opcode.kCompareIntLt:
       case Opcode.kCompareIntGe:
       case Opcode.kCompareIntLe:
+        _generateNode(node.receiver);
+        _generateNode(node.arguments.positional.single);
+        break;
+
       case Opcode.kAddDouble:
       case Opcode.kSubDouble:
       case Opcode.kMulDouble:
@@ -3682,8 +3855,8 @@ class BytecodeGenerator extends RecursiveVisitor {
       case Opcode.kCompareDoubleLt:
       case Opcode.kCompareDoubleGe:
       case Opcode.kCompareDoubleLe:
-        _generateNode(node.receiver);
-        _generateNode(node.arguments.positional.single);
+        _genDoubleOperand(node.receiver);
+        _genDoubleOperand(node.arguments.positional.single);
         break;
 
       default:
@@ -4201,8 +4374,8 @@ class BytecodeGenerator extends RecursiveVisitor {
     Arguments args = node.arguments;
     final target = node.target;
     // Route B (selfhost) 0015: the direct-super intrinsic.
-    if (_shorebirdDirectSuper(target)) {
-      _genShorebirdDirectSuper(node, args);
+    if (_shorebirdDirectSuper(target) case final String name?) {
+      _genShorebirdDirectSuper(node, args, extended: name == _directSuperArgs);
       return;
     }
     // Handle built-in methods with special semantics.
@@ -5390,7 +5563,8 @@ ClassHierarchy? _shorebirdVerifyHierarchy;
 String? _shorebirdVerifyKey;
 
 void _shorebirdLoadVerifier() {
-  final key = '$shorebirdPlatformDillForVerification\u0000'
+  final key =
+      '$shorebirdPlatformDillForVerification\u0000'
       '$shorebirdPatchedVerificationDill';
   if (_shorebirdVerifyComponent != null && _shorebirdVerifyKey == key) return;
   _shorebirdVerifyComponent = null;
@@ -5411,28 +5585,38 @@ void _shorebirdLoadVerifier() {
   }
   BinaryBuilder(File(path).readAsBytesSync()).readComponent(component);
   _shorebirdVerifyComponent = component;
-  _shorebirdVerifyHierarchy =
-      ClassHierarchy(component, CoreTypes(component));
+  _shorebirdVerifyHierarchy = ClassHierarchy(component, CoreTypes(component));
   _shorebirdVerifyKey = key;
 }
-
 
 /// Route B (selfhost) 0015: the super invocation at one exact file offset.
 ///
 /// [count] matters: if two sites share an offset it is not an identity, and
 /// picking either would be a guess.
 class ShorebirdSuperSiteAt extends RecursiveVisitor {
-  ShorebirdSuperSiteAt(this.offset);
+  ShorebirdSuperSiteAt(this.offset, {this.getter = false});
   final int offset;
-  SuperMethodInvocation? found;
+
+  /// Whether a `super.getter` read is looked for, and not a call.
+  final bool getter;
+  Expression? found;
   int count = 0;
+
+  void _found(Expression node) {
+    if (node.fileOffset != offset) return;
+    found ??= node;
+    count++;
+  }
 
   @override
   void visitSuperMethodInvocation(SuperMethodInvocation node) {
-    if (node.fileOffset == offset) {
-      found ??= node;
-      count++;
-    }
+    if (!getter) _found(node);
+    node.visitChildren(this);
+  }
+
+  @override
+  void visitSuperPropertyGet(SuperPropertyGet node) {
+    if (getter) _found(node);
     node.visitChildren(this);
   }
 }
