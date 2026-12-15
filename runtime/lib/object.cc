@@ -825,25 +825,29 @@ static const char* RouteBReplacementName(Zone* zone,
   return buffer.buffer();
 }
 
-// The last component a Route B activation loaded, kept for the targets of the
-// same container that share it. The bytes are the copy the loader refers to for
-// as long as the program lives. Guarded by the program lock of the only isolate
-// group that activates patches; another group compares the bytes, finds its own
-// program without the libraries, and loads them.
-static const uint8_t* route_b_component = nullptr;
-static intptr_t route_b_component_length = 0;
-
-static bool RouteBIsLoadedComponent(const uint8_t* data, intptr_t length) {
-  return route_b_component != nullptr && route_b_component_length == length &&
-         memcmp(route_b_component, data, length) == 0;  // NOLINT
+// Whether these are the bytes of the last component an activation loaded into
+// this isolate group, kept for the targets of the same container that share it.
+// They are the copy the loader refers to for as long as the program lives. Each
+// group has its own program, so each has its own record: an app may run several
+// Flutter engines. Must be called with the program lock held.
+static bool RouteBIsLoadedComponent(IsolateGroup* group,
+                                    const uint8_t* data,
+                                    intptr_t length) {
+  ASSERT(group->program_lock()->IsCurrentThreadWriter());
+  return group->route_b_component() != nullptr &&
+         group->route_b_component_length() == length &&
+         memcmp(group->route_b_component(), data, length) == 0;  // NOLINT
 }
 
 // The bytes of a payload in memory that outlives the call, as the loader needs.
 // The component loaded last is returned as it is, so the targets that share one
 // do not each keep a copy. Null when out of memory.
-static const uint8_t* RouteBPayloadCopy(const uint8_t* payload,
+static const uint8_t* RouteBPayloadCopy(IsolateGroup* group,
+                                        const uint8_t* payload,
                                         intptr_t length) {
-  if (RouteBIsLoadedComponent(payload, length)) return route_b_component;
+  if (RouteBIsLoadedComponent(group, payload, length)) {
+    return group->route_b_component();
+  }
   uint8_t* data = reinterpret_cast<uint8_t*>(::malloc(length));
   if (data != nullptr) memcpy(data, payload, length);  // NOLINT
   return data;
@@ -869,7 +873,7 @@ static FunctionPtr RouteBLoadReplacement(Thread* thread,
   if (!already_loaded.IsNull()) {
     // Only the component this function loaded may be shared. Any other one that
     // declares a loaded library is a different program with the same names.
-    if (RouteBIsLoadedComponent(data, length)) {
+    if (RouteBIsLoadedComponent(thread->isolate_group(), data, length)) {
       function = loader->FindTopLevelFunction(wanted);
       if (function.IsNull()) {
         *why = "the payload has no replacement for this target";
@@ -885,8 +889,7 @@ static FunctionPtr RouteBLoadReplacement(Thread* thread,
     *why = "LoadBytecode returned null";
     return Function::null();
   }
-  route_b_component = data;
-  route_b_component_length = length;
+  thread->isolate_group()->set_route_b_component(data, length);
   const auto& entry_name = String::Handle(zone, function.name());
   const String& prefix =
       String::Handle(zone, String::New(kRouteBReplacementPrefix));
@@ -1257,7 +1260,8 @@ static int32_t RouteBActivatePatchImpl(const uint8_t* payload,
 
     // Copy into malloc'd memory owned by an ExternalTypedData: the loader keeps
     // a reference beyond this call, so the embedder's buffer cannot back it.
-    const uint8_t* data = RouteBPayloadCopy(payload, payload_length);
+    const uint8_t* data = RouteBPayloadCopy(thread->isolate_group(), payload,
+                                            payload_length);
     if (data == nullptr) return Dart_RouteB_OutOfMemory;
     const ExternalTypedData& typed_data = ExternalTypedData::Handle(
         zone, ExternalTypedData::New(kExternalTypedDataUint8ArrayCid,
