@@ -51,8 +51,14 @@ abstract class ExtensionBuilderImpl extends DeclarationBuilderImpl
 
   @override
   MemberLookupResult? lookupExtensionMemberByName(Name name) {
-    if (name.isPrivate && libraryBuilder.library != name.library) {
-      return null;
+    if (name.isPrivate) {
+      // The library whose private names the extension's own are, which
+      // `CompilerOptions.resolvePrivateNamesInLibrary` can make another one.
+      final LibraryBuilder declaredIn = libraryBuilder;
+      final Library nameOrigin = declaredIn is SourceLibraryBuilder
+          ? declaredIn.nameOrigin
+          : declaredIn.library;
+      if (nameOrigin != name.library) return null;
     }
 
     MemberLookupResult? result = lookupLocalMember(name.text, required: false);
