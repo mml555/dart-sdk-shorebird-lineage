@@ -423,6 +423,25 @@ Future<int> runCompilerWithOptions({
       return compileTimeErrorExitCode;
     }
   }
+  // A library in no import kernel is compiled into the output along with the
+  // ones asked for. For the replacements of a Route B patch that is a package
+  // the release never had, which nobody has checked against it.
+  if (resolvePrivateNamesInLibraryOf.isNotEmpty) {
+    final expected = {
+      for (final uri in resolvePrivateNamesInLibraryOf.keys)
+        Uri.parse(uri).toString(),
+      for (final uri in requiredSourceLibraries) Uri.parse(uri).toString(),
+    };
+    for (final uri in sourceLibraries) {
+      if (!expected.contains(uri) && uri.startsWith('package:')) {
+        printMessage(
+          "Error: library '$uri' is not in the release, and this patch does "
+          'not add it.',
+        );
+        return compileTimeErrorExitCode;
+      }
+    }
+  }
   component = prefix_library_uris.prefixLibraryUris(
     component,
     results.loadedLibraries,
