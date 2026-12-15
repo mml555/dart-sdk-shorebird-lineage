@@ -1,0 +1,95 @@
+@#C3
+library #lib;
+import self as self;
+import "dart:core" as core;
+
+abstract class Mode extends core::Object {
+  synthetic constructor •() → self::Mode
+    : super core::Object::•()
+    ;
+
+  [@vm.procedure-attributes.metadata=methodOrSetterCalledDynamically:false,getterCalledDynamically:false,hasThisUses:false,hasNonThisUses:false,hasTearOffUses:false,getterSelectorId:1]
+  abstract get on() → core::bool;
+}
+class Day extends self::Mode {
+  synthetic constructor •() → self::Day
+    : super self::Mode::•()
+    ;
+
+  [@vm.inferred-return-type.metadata=dart.core::bool]
+  [@vm.procedure-attributes.metadata=methodOrSetterCalledDynamically:false,getterCalledDynamically:false,hasThisUses:false,hasNonThisUses:false,hasTearOffUses:false,getterSelectorId:1]
+  get on() → core::bool
+    return false;
+}
+class Night extends self::Mode {
+  synthetic constructor •() → self::Night
+    : super self::Mode::•()
+    ;
+
+  [@vm.inferred-return-type.metadata=dart.core::bool]
+  [@vm.procedure-attributes.metadata=methodOrSetterCalledDynamically:false,getterCalledDynamically:false,hasThisUses:false,hasNonThisUses:false,hasTearOffUses:false,getterSelectorId:1]
+  get on() → core::bool
+    return false;
+}
+class Box extends core::Object {
+
+  [@vm.inferred-type.metadata=dart.core::_Smi (value: 1)]
+  [@vm.procedure-attributes.metadata=methodOrSetterCalledDynamically:false,getterCalledDynamically:false,hasThisUses:false,hasNonThisUses:false,hasTearOffUses:false,getterSelectorId:2]
+  [@vm.unboxing-info.metadata=()->i]
+  final field core::Object value = 1;
+  synthetic constructor •() → self::Box
+    : super core::Object::•()
+    ;
+}
+
+[@vm.inferred-type.metadata=!]
+static final field core::Object current = [@vm.inferred-type.metadata=!] self::_make();
+
+[@vm.inferred-type.metadata=dart.core::_Smi (value: 10)]
+[@vm.unboxing-info.metadata=()->i]
+static final field core::int limit = 10;
+
+[@vm.inferred-return-type.metadata=dart.core::bool]
+@#C5
+static method isBeta() → core::bool
+  return false;
+@#C5
+static method subtitle() → core::String?
+  return null;
+@#C5
+static method nickname() → core::String?
+  return "nick";
+
+[@vm.inferred-return-type.metadata=!]
+@#C5
+static method size() → core::num
+  return 1;
+
+[@vm.inferred-return-type.metadata=!]
+static method _make() → core::Object
+  return new self::Day::•();
+static method main() → dynamic {
+  core::print([@vm.inferred-type.metadata=dart.core::bool] self::isBeta() ?{core::String} "beta" : "stable");
+  core::print(let final core::String? #t1 = [@vm.inferred-type.metadata=dart.core::_StringBase? (inexact)] self::subtitle() in #t1 == null ?{core::int?} null : [@vm.direct-call.metadata=dart.core::_StringBase.length] [@vm.inferred-type.metadata=dart.core::_Smi] #t1{core::String}.{core::String::length}{core::int});
+  core::print([@vm.inferred-type.metadata=dart.core::_StringBase? (inexact)] self::nickname() == null);
+  core::print([@vm.inferred-type.metadata=!] [@vm.inferred-type.metadata=!] self::size().{core::num::+}(1){(core::num) → core::num});
+  {
+    synthesized core::Iterator<self::Mode> :sync-for-iterator = [@vm.direct-call.metadata=dart.core::_GrowableList.iterator] [@vm.inferred-type.metadata=dart._internal::ListIterator<#lib::Mode>] [@vm.inferred-type.metadata=dart.core::_GrowableList<#lib::Mode>] core::_GrowableList::_literal2<self::Mode>(new self::Day::•(), new self::Night::•()).{core::Iterable::iterator}{core::Iterator<self::Mode>};
+    for (; [@vm.direct-call.metadata=dart._internal::ListIterator.moveNext] [@vm.inferred-type.metadata=dart.core::bool (skip check)] :sync-for-iterator.{core::Iterator::moveNext}(){() → core::bool}; ) {
+      final self::Mode m = [@vm.direct-call.metadata=dart._internal::ListIterator.current] [@vm.inferred-type.metadata=!] :sync-for-iterator.{core::Iterator::current}{self::Mode};
+      {
+        core::print([@vm.inferred-type.metadata=dart.core::bool] m.{self::Mode::on}{core::bool} ?{core::String} "on" : "off");
+      }
+    }
+  }
+  core::print([@vm.inferred-type.metadata=!] self::current is self::Day);
+  core::print([@vm.inferred-type.metadata=dart.core::bool] [@vm.direct-call.metadata=#lib::Box.value] [@vm.inferred-type.metadata=dart.core::_Smi (value: 1)] new self::Box::•().{self::Box::value}{core::Object} =={core::Object::==}{(core::Object) → core::bool} 1);
+  core::print([@vm.direct-call.metadata=dart.core::_IntegerImplementation.+] [@vm.inferred-type.metadata=int (skip check)] [@vm.inferred-type.metadata=dart.core::_Smi (value: 10)] self::limit.{core::num::+}(1){(core::num) → core::int});
+}
+constants  {
+  #C1 = "dyn-module:replaceable"
+  #C2 = null
+  #C3 = core::pragma {name:#C1, options:#C2}
+  #C4 = "vm:never-inline"
+  #C5 = core::pragma {name:#C4, options:#C2}
+}

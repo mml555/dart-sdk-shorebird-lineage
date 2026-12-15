@@ -76,6 +76,7 @@ class DynamicInterfaceYamlFile {
         'can-be-overridden',
         'callable',
         'callable-if-used',
+        'replaceable',
         'can-be-used-as-type',
         'dynamically-callable',
       });
@@ -94,6 +95,11 @@ class DynamicInterfaceYamlFile {
   /// program uses them anyway. Nothing is kept on their account; the optimizer
   /// just may not assume that the host's calls are the only ones.
   YamlList? get callableIfUsed => sections['callable-if-used'];
+
+  /// Shorebird: libraries whose functions and static variables a patch may give
+  /// another body or another initial value. Nothing is kept on their account;
+  /// the optimizer just may not write what they answer today into other code.
+  YamlList? get replaceable => sections['replaceable'];
   YamlList? get canBeUsedAsType => sections['can-be-used-as-type'];
   YamlList? get dynamicallyCallable => sections['dynamically-callable'];
 
@@ -121,6 +127,7 @@ class DynamicInterfaceSpecification {
   final Set<TreeNode> canBeOverridden = {};
   final Set<TreeNode> callable = {};
   final Set<TreeNode> callableIfUsed = {};
+  final Set<TreeNode> replaceable = {};
   final Set<TreeNode> canBeUsedAsType = {};
   final Set<TreeNode> dynamicallyCallable = {};
 
@@ -183,6 +190,16 @@ class DynamicInterfaceSpecification {
       libraryIndex,
       allowStaticDeclarations: false,
       allowInstanceMembers: true,
+    );
+
+    _parseList(
+      yamlFile.replaceable,
+      replaceable,
+      baseUri,
+      component,
+      libraryIndex,
+      allowStaticDeclarations: false,
+      allowInstanceMembers: false,
     );
 
     _parseList(

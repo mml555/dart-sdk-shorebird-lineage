@@ -14,6 +14,7 @@ import 'package:vm/modular/transformations/pragma.dart'
         dynModuleCallableIfUsedPragmaName,
         dynModuleCallablePragmaName,
         dynModuleExtendablePragmaName,
+        dynModuleReplaceablePragmaName,
         dynModuleCanBeUsedAsTypePragmaName,
         dynModuleImplicitlyCallablePragmaName,
         dynModuleImplicitlyExtendablePragmaName,
@@ -139,6 +140,16 @@ void annotateComponent(
     callableIfUsedAnnotator.annotatedClasses,
     callableIfUsedAnnotator.annotatedMembers,
   ).annotateDispatchTargets(component);
+
+  // Shorebird: see `DynamicInterfaceYamlFile.replaceable`. A library is marked
+  // as a whole, its private members with it.
+  final replaceable = pragmaConstant(coreTypes, dynModuleReplaceablePragmaName);
+  for (final node in spec.replaceable) {
+    if (node is! Library) {
+      throw ArgumentError("'replaceable' takes whole libraries, got $node");
+    }
+    node.addAnnotation(ConstantExpression(replaceable));
+  }
 
   logger?.setActiveSection('can-be-used-as-type');
   annotateNodes(

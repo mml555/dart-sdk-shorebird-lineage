@@ -104,6 +104,8 @@ class PragmaEntryPointsVisitor extends RecursiveVisitor {
     for (final type in entryPointTypesFromPragmas(library.annotations)) {
       if (type == PragmaEntryPointType.Default) {
         nativeCodeOracle.addLibraryReferencedFromNativeCode(library);
+      } else if (type == PragmaEntryPointType.Replaceable) {
+        nativeCodeOracle.addReplaceableLibrary(library);
       } else {
         throw "Error: The argument to an entry-point pragma annotation "
             "on a library must evaluate to null, true, or false.\n"
@@ -251,6 +253,8 @@ class PragmaEntryPointsVisitor extends RecursiveVisitor {
           throw "Error: only class or extension type can be used-as-type";
         case PragmaEntryPointType.CallableIfUsed:
           throw 'Unexpected $type'; // See _handleCallableIfUsed.
+        case PragmaEntryPointType.Replaceable:
+          throw 'Error: only a library can be replaceable';
         case PragmaEntryPointType.InitializerOnly:
           throw "Error: 'init' is not a valid entry-point pragma annotation "
               "argument for the procedure $proc.\n$_referenceToDocumentation";
@@ -349,6 +353,8 @@ class PragmaEntryPointsVisitor extends RecursiveVisitor {
           break;
         case PragmaEntryPointType.CallableIfUsed:
           throw 'Unexpected $type'; // See _handleCallableIfUsed.
+        case PragmaEntryPointType.Replaceable:
+          throw 'Error: only a library can be replaceable';
         case PragmaEntryPointType.CallOnly:
           throw "Error: 'call' is not a valid entry-point pragma annotation "
               "argument for the field $field.\n$_referenceToDocumentation";
@@ -373,6 +379,7 @@ class NativeCodeOracle {
   final Set<Member> _membersReferencedFromNativeCode = Set<Member>();
   final Set<Member> _dynamicallyOverriddenMembers = Set<Member>();
   final Set<Member> membersCallableIfUsed = Set<Member>();
+  final Set<Library> _replaceableLibraries = Set<Library>();
   final Set<Class> _classesReferencedFromNativeCode = Set<Class>();
   final Set<Class> _classesWithPersistentShape = Set<Class>();
   final Set<Class> _classesWithDynamicallyExtendableSubtypes = Set<Class>();
@@ -415,6 +422,19 @@ class NativeCodeOracle {
   void addMemberCallableIfUsed(Member member) {
     membersCallableIfUsed.add(member);
   }
+
+  void addReplaceableLibrary(Library library) {
+    _replaceableLibraries.add(library);
+  }
+
+  /// A patch may give [member] another body, or another initial value when it
+  /// is a static field. What it answers in this program is then no fact to
+  /// compile other code against: only its declared type is.
+  ///
+  /// A constructor and an instance field's initializer cannot be replaced.
+  bool isReplaceable(Member member) =>
+      (member is Procedure || (member is Field && member.isStatic)) &&
+      _replaceableLibraries.contains(member.enclosingLibrary);
 
   bool isMemberCallableIfUsed(Member member) =>
       membersCallableIfUsed.contains(member);

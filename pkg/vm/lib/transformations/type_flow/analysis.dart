@@ -1310,6 +1310,14 @@ class _FieldValue extends _DependencyTracker {
 
       // It may update the field value.
       typeFlowAnalysis.workList.processInvocation(initializerInvocation);
+
+      // Shorebird: a patch may give the variable another initial value. One the
+      // compiler writes into the program as it is has no code to replace.
+      if (field.initializer is! BasicLiteral &&
+          field.initializer is! ConstantExpression &&
+          typeFlowAnalysis.nativeCodeOracle.isReplaceable(field)) {
+        setValue(staticType, typeFlowAnalysis, receiverType);
+      }
     }
   }
 
