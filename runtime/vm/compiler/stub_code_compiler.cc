@@ -120,9 +120,18 @@ void StubCodeCompiler::GenerateInitLateStaticFieldStub(bool is_final,
   if (!FLAG_precompiled_mode) {
     __ LoadCompressedFieldFromOffset(CODE_REG, FUNCTION_REG,
                                      target::Function::code_offset());
+  }
+#if defined(DART_DYNAMIC_MODULES)
+  // InterpretCall reads the arguments descriptor of every call it takes, and
+  // an initializer is interpreted in AOT too once a patch replaced it.
+  __ LoadObject(ARGS_DESC_REG, ArgumentsDescriptorBoxed(/*type_args_len=*/0,
+                                                        /*num_arguments=*/0));
+#else
+  if (!FLAG_precompiled_mode) {
     // Load a GC-safe value for the arguments descriptor (unused but tagged).
     __ LoadImmediate(ARGS_DESC_REG, 0);
   }
+#endif  // defined(DART_DYNAMIC_MODULES)
   if (FLAG_target_thread_sanitizer) {
     __ TsanFuncEntry();
   }
@@ -230,15 +239,18 @@ void StubCodeCompiler::GenerateInitLateInstanceFieldStub(bool is_final) {
   if (!FLAG_precompiled_mode) {
     __ LoadCompressedFieldFromOffset(CODE_REG, FUNCTION_REG,
                                      target::Function::code_offset());
+  }
 #if defined(DART_DYNAMIC_MODULES)
-    // InterpretCall stub needs arguments descriptor for all function calls.
-    __ LoadObject(ARGS_DESC_REG, ArgumentsDescriptorBoxed(/*type_args_len=*/0,
-                                                          /*num_arguments=*/1));
+  // InterpretCall stub needs arguments descriptor for all function calls, in
+  // AOT too; see GenerateInitLateStaticFieldStub.
+  __ LoadObject(ARGS_DESC_REG, ArgumentsDescriptorBoxed(/*type_args_len=*/0,
+                                                        /*num_arguments=*/1));
 #else
+  if (!FLAG_precompiled_mode) {
     // Load a GC-safe value for the arguments descriptor (unused but tagged).
     __ LoadImmediate(ARGS_DESC_REG, 0);
-#endif  // defined(DART_DYNAMIC_MODULES)
   }
+#endif  // defined(DART_DYNAMIC_MODULES)
   if (FLAG_target_thread_sanitizer) {
     __ TsanFuncEntry();
   }

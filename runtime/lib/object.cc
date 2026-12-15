@@ -702,6 +702,22 @@ static CodePtr RouteBTakeOriginalCode(const Function& function) {
   return Code::null();
 }
 
+// Route B (selfhost): the STARTING VALUE of a top-level or static variable.
+//
+// `init:name` (`Class.init:name`) names the function the VM runs when [field]
+// is first read. It is in no function table, so it is found through the field.
+// A variable the release starts as a literal has none: its value is already in
+// the snapshot, and there is nothing to replace.
+static FunctionPtr ResolvePatchInitializer(const Field& field,
+                                           const String& target_name) {
+  if (field.IsNull() || !field.is_static() || !field.HasInitializerFunction()) {
+    OS::PrintErr("ATTACH: no variable with a starting value to run for %s\n",
+                 target_name.ToCString());
+    return Function::null();
+  }
+  return field.InitializerFunction();
+}
+
 static FunctionPtr ResolvePatchTarget(Thread* thread,
                                       Zone* zone,
                                       const String& library_uri,
@@ -721,6 +737,13 @@ static FunctionPtr ResolvePatchTarget(Thread* thread,
     }
   }
   if (dot <= 0) {
+    if (Field::IsInitName(target_name)) {
+      const auto& field_name =
+          String::Handle(zone, Field::NameFromInit(target_name));
+      return ResolvePatchInitializer(
+          Field::Handle(zone, lib.LookupFieldAllowPrivate(field_name)),
+          target_name);
+    }
     const auto& fn =
         Function::Handle(zone, lib.LookupFunctionAllowPrivate(target_name));
     if (fn.IsNull()) {
@@ -747,6 +770,13 @@ static FunctionPtr ResolvePatchTarget(Thread* thread,
     OS::PrintErr("ATTACH: could not finalize class %s\n",
                  class_name.ToCString());
     return Function::null();
+  }
+  if (Field::IsInitName(member_name)) {
+    const auto& field_name =
+        String::Handle(zone, Field::NameFromInit(member_name));
+    return ResolvePatchInitializer(
+        Field::Handle(zone, cls.LookupFieldAllowPrivate(field_name)),
+        target_name);
   }
   const auto& fn =
       Function::Handle(zone, cls.LookupFunctionAllowPrivate(member_name));
