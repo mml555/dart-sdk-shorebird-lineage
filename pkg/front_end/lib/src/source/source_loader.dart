@@ -439,6 +439,7 @@ class SourceLoader extends Loader implements ProblemReportingHelper {
     // resolution into the platform this way.
     LibraryBuilder? resolveInLibrary;
     final Uri? resolvePrivateNamesIn =
+        target.context.options.resolvePrivateNamesInLibraryOf[importUri] ??
         target.context.options.resolvePrivateNamesInLibrary;
     if (resolvePrivateNamesIn != null && !isDartLib) {
       // A PLATFORM LIBRARY MAY NOT BE THE TARGET. `isDartLib` above is about the

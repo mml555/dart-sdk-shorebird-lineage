@@ -27,6 +27,7 @@
 // Route B post-attach trace record. A NEW header, so dart_api.h is untouched.
 #include "include/dart_route_b_trace.h"
 #include "vm/symbols.h"
+#include "vm/zone_text_buffer.h"
 
 namespace dart {
 
@@ -755,6 +756,119 @@ static FunctionPtr ResolvePatchTarget(Thread* thread,
   }
   return fn.ptr();
 }
+
+// Route B (selfhost): ONE COMPONENT, SEVERAL REPLACEMENTS.
+//
+// A patch used to be one bytecode component for each function it replaces. Each
+// was a program of its own, so a class or a variable the patch adds existed
+// once per function that used it: an object one patched function made was not an
+// instance of the class another tested for. A patch can now be compiled as one
+// component, which every target of the container then points at.
+//
+// Such a component names each replacement after its target: the prefix, then
+// `library#selector` with every character outside [A-Za-z0-9_] written as `$`
+// and its code in two hex digits. The first target loads it and the others find
+// their function in it. The producer writes the same names
+// (`routeBReplacementName` in the CLI), and dart2bytecode accepts several entry
+// points only for names with the prefix.
+static constexpr const char* kRouteBReplacementPrefix = "rb$$";
+
+// Null if a name holds a character the encoding has no form for.
+static const char* RouteBReplacementName(Zone* zone,
+                                         const String& library_uri,
+                                         const String& target_name) {
+  ZoneTextBuffer buffer(zone);
+  buffer.AddString(kRouteBReplacementPrefix);
+  const char* const parts[] = {library_uri.ToCString(), "#",
+                               target_name.ToCString()};
+  for (const char* part : parts) {
+    for (const char* p = part; *p != '\0'; p++) {
+      const uint8_t c = static_cast<uint8_t>(*p);
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '_') {
+        buffer.AddChar(*p);
+      } else {
+        buffer.Printf("$%02x", c);
+      }
+    }
+  }
+  return buffer.buffer();
+}
+
+// The last component a Route B activation loaded, kept for the targets of the
+// same container that share it. The bytes are the copy the loader refers to for
+// as long as the program lives. Guarded by the program lock of the only isolate
+// group that activates patches; another group compares the bytes, finds its own
+// program without the libraries, and loads them.
+static const uint8_t* route_b_component = nullptr;
+static intptr_t route_b_component_length = 0;
+
+static bool RouteBIsLoadedComponent(const uint8_t* data, intptr_t length) {
+  return route_b_component != nullptr && route_b_component_length == length &&
+         memcmp(route_b_component, data, length) == 0;  // NOLINT
+}
+
+// The bytes of a payload in memory that outlives the call, as the loader needs.
+// The component loaded last is returned as it is, so the targets that share one
+// do not each keep a copy. Null when out of memory.
+static const uint8_t* RouteBPayloadCopy(const uint8_t* payload,
+                                        intptr_t length) {
+  if (RouteBIsLoadedComponent(payload, length)) return route_b_component;
+  uint8_t* data = reinterpret_cast<uint8_t*>(::malloc(length));
+  if (data != nullptr) memcpy(data, payload, length);  // NOLINT
+  return data;
+}
+
+// The function whose bytecode replaces library_uri#target_name, loading the
+// component unless it is loaded already. Null, with *why set, when there is
+// none. Must be called with the program lock held.
+static FunctionPtr RouteBLoadReplacement(Thread* thread,
+                                         Zone* zone,
+                                         bytecode::BytecodeLoader* loader,
+                                         const uint8_t* data,
+                                         intptr_t length,
+                                         const String& library_uri,
+                                         const String& target_name,
+                                         const char** why) {
+  const String& wanted = String::Handle(
+      zone, Symbols::New(thread, RouteBReplacementName(zone, library_uri,
+                                                       target_name)));
+  const auto& already_loaded =
+      String::Handle(zone, loader->FindAlreadyLoadedLibrary());
+  auto& function = Function::Handle(zone);
+  if (!already_loaded.IsNull()) {
+    // Only the component this function loaded may be shared. Any other one that
+    // declares a loaded library is a different program with the same names.
+    if (RouteBIsLoadedComponent(data, length)) {
+      function = loader->FindTopLevelFunction(wanted);
+      if (function.IsNull()) {
+        *why = "the payload has no replacement for this target";
+      }
+      return function.ptr();
+    }
+    *why = OS::SCreate(zone, "payload library %s is already loaded",
+                       already_loaded.ToCString());
+    return Function::null();
+  }
+  function = loader->LoadBytecode();
+  if (function.IsNull()) {
+    *why = "LoadBytecode returned null";
+    return Function::null();
+  }
+  route_b_component = data;
+  route_b_component_length = length;
+  const auto& entry_name = String::Handle(zone, function.name());
+  const String& prefix =
+      String::Handle(zone, String::New(kRouteBReplacementPrefix));
+  if (!entry_name.StartsWith(prefix)) return function.ptr();
+  // A component with named replacements answers by name only: its entry point is
+  // the replacement of some target, and not necessarily of this one.
+  function = loader->FindTopLevelFunction(wanted);
+  if (function.IsNull()) {
+    *why = "the payload has no replacement for this target";
+  }
+  return function.ptr();
+}
 #endif  // defined(DART_DYNAMIC_MODULES)
 
 DEFINE_NATIVE_ENTRY(Internal_attachBytecodeToFunction, 0, 3) {
@@ -791,9 +905,11 @@ DEFINE_NATIVE_ENTRY(Internal_attachBytecodeToFunction, 0, 3) {
     SafepointWriteRwLocker ml(thread, thread->isolate_group()->program_lock());
 
     bytecode::BytecodeLoader loader(thread, typed_data);
-    loaded = loader.LoadBytecode();
+    const char* why = "";
+    loaded = RouteBLoadReplacement(thread, zone, &loader, data, length,
+                                   library_uri, target_name, &why);
     if (loaded.IsNull()) {
-      OS::PrintErr("ATTACH: LoadBytecode returned null\n");
+      OS::PrintErr("ATTACH: %s\n", why);
       return Bool::False().ptr();
     }
 
@@ -1079,15 +1195,6 @@ static int32_t RouteBActivatePatchImpl(const uint8_t* payload,
     return Dart_RouteB_EmptyPayload;
   }
 
-  // Copy into malloc'd memory owned by an ExternalTypedData: the loader keeps a
-  // reference beyond this call, so the embedder's buffer cannot back it.
-  uint8_t* data = reinterpret_cast<uint8_t*>(::malloc(payload_length));
-  if (data == nullptr) return Dart_RouteB_OutOfMemory;
-  memcpy(data, payload, payload_length);  // NOLINT
-  const ExternalTypedData& typed_data = ExternalTypedData::Handle(
-      zone, ExternalTypedData::New(kExternalTypedDataUint8ArrayCid, data,
-                                   payload_length));
-
   const String& uri = String::Handle(zone, String::New(library_uri));
   const String& name = String::Handle(zone, String::New(target_name));
 
@@ -1118,6 +1225,14 @@ static int32_t RouteBActivatePatchImpl(const uint8_t* payload,
       return Dart_RouteB_AlreadyInterpreted;
     }
 
+    // Copy into malloc'd memory owned by an ExternalTypedData: the loader keeps
+    // a reference beyond this call, so the embedder's buffer cannot back it.
+    const uint8_t* data = RouteBPayloadCopy(payload, payload_length);
+    if (data == nullptr) return Dart_RouteB_OutOfMemory;
+    const ExternalTypedData& typed_data = ExternalTypedData::Handle(
+        zone, ExternalTypedData::New(kExternalTypedDataUint8ArrayCid,
+                                     const_cast<uint8_t*>(data),
+                                     payload_length));
     bytecode::BytecodeLoader loader(thread, typed_data);
 
     // LoadBytecode REPORTS "this library is already loaded" BY THROWING a Dart
@@ -1145,14 +1260,12 @@ static int32_t RouteBActivatePatchImpl(const uint8_t* payload,
     // in this process. The embedder activates no further target of the
     // container after a refusal, and the next launch is a new process.
     loader.set_fail_by_long_jump(true);
-    auto& already_loaded = String::Handle(zone);
+    const char* why = "";
     {
       LongJumpScope jump(thread);
       if (DART_SETJMP(*jump.Set()) == 0) {
-        already_loaded = loader.FindAlreadyLoadedLibrary();
-        if (already_loaded.IsNull()) {
-          loaded = loader.LoadBytecode();
-        }
+        loaded = RouteBLoadReplacement(thread, zone, &loader, data,
+                                       payload_length, uri, name, &why);
       } else {
         // The long jump left the error as the thread's sticky error. Take it,
         // or main would start with it set and the isolate would die.
@@ -1162,13 +1275,8 @@ static int32_t RouteBActivatePatchImpl(const uint8_t* payload,
         return Dart_RouteB_InvalidBytecode;
       }
     }
-    if (!already_loaded.IsNull()) {
-      OS::PrintErr("ROUTEB: payload library %s is already loaded\n",
-                   already_loaded.ToCString());
-      return Dart_RouteB_InvalidBytecode;
-    }
     if (loaded.IsNull()) {
-      OS::PrintErr("ROUTEB: LoadBytecode returned null\n");
+      OS::PrintErr("ROUTEB: %s\n", why);
       return Dart_RouteB_InvalidBytecode;
     }
     const auto& bc = Bytecode::Handle(zone, loaded.GetBytecode());

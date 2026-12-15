@@ -97,15 +97,24 @@ final ArgParser _argParser = ArgParser(allowTrailingOptions: true)
     help: 'Import libraries from existing dill file',
     defaultsTo: null,
   )
-  ..addOption(
+  ..addMultiOption(
     'resolve-private-names-in-library',
+    splitCommas: false,
     help:
         'Import URI of a library from --import-dill whose PRIVATE namespace the '
         'input may resolve names in, as well as its own. Dart privacy is '
         'library-scoped, so generated code compiled as its own library cannot '
         'otherwise name an application private member. Off by default; the '
-        'library must be present in --import-dill.',
-    defaultsTo: null,
+        'library must be present in --import-dill. Written as <source>=<library> '
+        'it applies to the compiled library <source> only, and may be repeated.',
+  )
+  ..addMultiOption(
+    'require-source-library',
+    splitCommas: false,
+    help:
+        'Import URI of a library that must be compiled from source. The '
+        'compile fails if it was found in --import-dill instead: the output '
+        'would then only refer to it.',
   )
   ..addFlag(
     'enable-asserts',
@@ -227,8 +236,19 @@ Future<int> runCompilerWithCommandLineArguments(List<String> arguments) async {
   }
 
   final String? importDill = options['import-dill'];
-  final String? resolvePrivateNamesInLibrary =
-      options['resolve-private-names-in-library'];
+  String? resolvePrivateNamesInLibrary;
+  final Map<String, String> resolvePrivateNamesInLibraryOf = {};
+  for (final String value in options['resolve-private-names-in-library']) {
+    final int separator = value.indexOf('=');
+    if (separator < 0) {
+      resolvePrivateNamesInLibrary = value;
+    } else {
+      resolvePrivateNamesInLibraryOf[value.substring(0, separator)] = value
+          .substring(separator + 1);
+    }
+  }
+  final List<String> requiredSourceLibraries =
+      options['require-source-library'];
   final String? validateDynamicInterface = options['validate'];
   final String messageVerbosity = options['verbosity'];
   final String cfeInvocationModes = options['invocation-modes'];
@@ -248,6 +268,8 @@ Future<int> runCompilerWithCommandLineArguments(List<String> arguments) async {
     packages: packages,
     importDill: importDill,
     resolvePrivateNamesInLibrary: resolvePrivateNamesInLibrary,
+    resolvePrivateNamesInLibraryOf: resolvePrivateNamesInLibraryOf,
+    requiredSourceLibraries: requiredSourceLibraries,
     validateDynamicInterface: validateDynamicInterface,
     enableAsserts: enableAsserts,
     experimentalFlags: experimentalFlags,
@@ -276,6 +298,8 @@ Future<int> runCompilerWithOptions({
   String? packages,
   String? importDill,
   String? resolvePrivateNamesInLibrary,
+  Map<String, String> resolvePrivateNamesInLibraryOf = const {},
+  List<String> requiredSourceLibraries = const [],
   String? validateDynamicInterface,
   bool enableAsserts = false,
   List<String>? experimentalFlags,
@@ -339,6 +363,10 @@ Future<int> runCompilerWithOptions({
     ..resolvePrivateNamesInLibrary = resolvePrivateNamesInLibrary == null
         ? null
         : Uri.parse(resolvePrivateNamesInLibrary)
+    ..resolvePrivateNamesInLibraryOf = {
+      for (final entry in resolvePrivateNamesInLibraryOf.entries)
+        Uri.parse(entry.key): Uri.parse(entry.value),
+    }
     ..explicitExperimentalFlags = parseExperimentalFlags(
       parseExperimentalArguments(experimentalFlags),
       onError: printMessage,
@@ -378,6 +406,22 @@ Future<int> runCompilerWithOptions({
   Component? component = results.component;
   if (errorDetector.hasCompilationErrors || component == null) {
     return compileTimeErrorExitCode;
+  }
+  final Set<String> sourceLibraries = {
+    for (final lib in component.libraries)
+      if (!results.loadedLibraries.contains(lib)) lib.importUri.toString(),
+  };
+  // A mapping for a library this compile did not produce was not applied, and
+  // a required library found in the dill is only referred to by the output.
+  for (final uri in [
+    for (final uri in resolvePrivateNamesInLibraryOf.keys)
+      Uri.parse(uri).toString(),
+    for (final uri in requiredSourceLibraries) Uri.parse(uri).toString(),
+  ]) {
+    if (!sourceLibraries.contains(uri)) {
+      printMessage("Error: library '$uri' was not compiled from source.");
+      return compileTimeErrorExitCode;
+    }
   }
   component = prefix_library_uris.prefixLibraryUris(
     component,

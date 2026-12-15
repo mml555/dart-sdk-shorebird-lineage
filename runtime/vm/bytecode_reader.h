@@ -32,6 +32,11 @@ class BytecodeLoader {
   // this first and refuses instead. Does not mutate the program. Must be
   // called with the program lock held, like LoadBytecode.
   StringPtr FindAlreadyLoadedLibrary();
+
+  // Route B (selfhost): the top-level function called 'name' of one of the
+  // libraries this binary declares, which must be loaded, or null if none has
+  // it. Does not mutate the program. Same lock as LoadBytecode.
+  FunctionPtr FindTopLevelFunction(const String& name);
   void LoadPendingCode();
 
   // Route B (selfhost): when set, a binary this loader cannot load -- an
@@ -280,6 +285,7 @@ class BytecodeReaderHelper : public ValueObject {
   // Non-throwing form of the "library is already loaded" check that
   // ReadLibraryDeclarations enforces. Returns the first such URI or null.
   StringPtr FindAlreadyLoadedLibrary(intptr_t num_libraries);
+  FunctionPtr FindTopLevelFunction(intptr_t num_libraries, const String& name);
   void FindModifiedLibraries(BitVector* modified_libs, intptr_t num_libraries);
 
   LibraryPtr ReadMain();

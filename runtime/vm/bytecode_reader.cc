@@ -139,6 +139,18 @@ StringPtr BytecodeLoader::FindAlreadyLoadedLibrary() {
       bytecode_component.GetNumLibraries());
 }
 
+FunctionPtr BytecodeLoader::FindTopLevelFunction(const String& name) {
+  ASSERT(IsolateGroup::Current()->program_lock()->IsCurrentThreadWriter());
+  ASSERT(!bytecode_component_array_.IsNull());
+
+  BytecodeComponentData bytecode_component(bytecode_component_array_);
+  BytecodeReaderHelper bytecode_reader(thread_, &bytecode_component);
+  AlternativeReadingScope alt(&bytecode_reader.reader(),
+                              bytecode_component.GetLibraryIndexOffset());
+  return bytecode_reader.FindTopLevelFunction(
+      bytecode_component.GetNumLibraries(), name);
+}
+
 void BytecodeLoader::LoadPendingCode() {
   ASSERT(IsolateGroup::Current()->program_lock()->IsCurrentThreadWriter());
   ASSERT(!bytecode_component_array_.IsNull());
@@ -2672,6 +2684,26 @@ StringPtr BytecodeReaderHelper::FindAlreadyLoadedLibrary(
     }
   }
   return String::null();
+}
+
+FunctionPtr BytecodeReaderHelper::FindTopLevelFunction(intptr_t num_libraries,
+                                                       const String& name) {
+  auto& library = Library::Handle(Z);
+  auto& uri = String::Handle(Z);
+  auto& function = Function::Handle(Z);
+  AlternativeReadingScope alt(&reader_, reader_.offset());
+  for (intptr_t i = 0; i < num_libraries; ++i) {
+    uri ^= ReadObject();
+    reader_.ReadUInt();  // Skip library offset.
+
+    library = Library::LookupLibrary(thread_, uri);
+    if (library.IsNull()) continue;
+    function = library.LookupFunctionAllowPrivate(name);
+    if (!function.IsNull()) {
+      return function.ptr();
+    }
+  }
+  return Function::null();
 }
 
 void BytecodeReaderHelper::ReadLibraryDeclarations(

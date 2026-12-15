@@ -67,6 +67,11 @@ import 'source_positions.dart'
 // exception.
 const String symbolForTypeCast = ' in type cast';
 
+/// Route B (selfhost): what the name of a replacement function starts with
+/// when one component replaces several functions. Must match
+/// `kRouteBReplacementPrefix` in `runtime/lib/object.cc`.
+const String routeBReplacementPrefix = r'rb$$';
+
 void generateBytecode(
   ast.Component component,
   Sink<List<int>> sink, {
@@ -1199,7 +1204,19 @@ class BytecodeGenerator extends RecursiveVisitor {
           flags |= FunctionDeclaration.isInvisibleFlag;
         }
         if (member.isDynModuleEntryPoint(coreTypes)) {
-          if (dynModuleEntryPoint != null) {
+          // Route B (selfhost): a patch compiled as ONE component has one
+          // entry point for every function it replaces. Their names carry the
+          // prefix below, and the runtime picks each by its name
+          // (`RouteBReplacementFor`), so which of them the component records
+          // as its entry point does not matter: the first.
+          final bool isNamedReplacement = member.name.text.startsWith(
+            routeBReplacementPrefix,
+          );
+          if (dynModuleEntryPoint != null &&
+              !(isNamedReplacement &&
+                  dynModuleEntryPoint!.name.text.startsWith(
+                    routeBReplacementPrefix,
+                  ))) {
             throw 'Duplicate Dynamic Module Entry Points: $dynModuleEntryPoint and $member';
           }
           // Route B (selfhost): ANY parameter list. G3.7 allowed any number of
@@ -1243,8 +1260,12 @@ class BytecodeGenerator extends RecursiveVisitor {
             throw 'Dynamic Module Entry Point should be a static method: '
                 '$member';
           }
-          dynModuleEntryPoint = member;
-          bytecodeComponent.dynModuleEntryPoint = objectTable.getHandle(member);
+          if (dynModuleEntryPoint == null) {
+            dynModuleEntryPoint = member;
+            bytecodeComponent.dynModuleEntryPoint = objectTable.getHandle(
+              member,
+            );
+          }
         }
       }
     }
