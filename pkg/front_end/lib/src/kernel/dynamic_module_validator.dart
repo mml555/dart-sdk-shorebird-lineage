@@ -75,6 +75,7 @@ class DynamicInterfaceYamlFile {
         'extendable',
         'can-be-overridden',
         'callable',
+        'callable-if-used',
         'can-be-used-as-type',
         'dynamically-callable',
       });
@@ -88,6 +89,11 @@ class DynamicInterfaceYamlFile {
   YamlList? get extendable => sections['extendable'];
   YamlList? get canBeOverridden => sections['can-be-overridden'];
   YamlList? get callable => sections['callable'];
+
+  /// Shorebird: instance members a dynamic module may call only where the host
+  /// program uses them anyway. Nothing is kept on their account; the optimizer
+  /// just may not assume that the host's calls are the only ones.
+  YamlList? get callableIfUsed => sections['callable-if-used'];
   YamlList? get canBeUsedAsType => sections['can-be-used-as-type'];
   YamlList? get dynamicallyCallable => sections['dynamically-callable'];
 
@@ -114,6 +120,7 @@ class DynamicInterfaceSpecification {
   final Set<TreeNode> extendable = {};
   final Set<TreeNode> canBeOverridden = {};
   final Set<TreeNode> callable = {};
+  final Set<TreeNode> callableIfUsed = {};
   final Set<TreeNode> canBeUsedAsType = {};
   final Set<TreeNode> dynamicallyCallable = {};
 
@@ -165,6 +172,16 @@ class DynamicInterfaceSpecification {
       component,
       libraryIndex,
       allowStaticDeclarations: true,
+      allowInstanceMembers: true,
+    );
+
+    _parseList(
+      yamlFile.callableIfUsed,
+      callableIfUsed,
+      baseUri,
+      component,
+      libraryIndex,
+      allowStaticDeclarations: false,
       allowInstanceMembers: true,
     );
 

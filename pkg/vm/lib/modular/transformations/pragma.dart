@@ -34,6 +34,7 @@ const dynModuleCanBeOverriddenImplicitlyPragmaName =
     "dyn-module:can-be-overridden-implicitly";
 const dynModuleCallablePragmaName = "dyn-module:callable";
 const dynModuleImplicitlyCallablePragmaName = "dyn-module:implicitly-callable";
+const dynModuleCallableIfUsedPragmaName = "dyn-module:callable-if-used";
 const dynModuleCanBeUsedAsTypePragmaName = "dyn-module:can-be-used-as-type";
 const dynModuleEntryPointPragmaName = "dyn-module:entry-point";
 const dynModuleDynamicallyCallablePragmaName =
@@ -54,6 +55,7 @@ enum PragmaEntryPointType {
   CallOnly,
   CanBeUsedAsType,
   DynamicallyCallable,
+  CallableIfUsed,
 }
 
 enum PragmaRecognizedType { AsmIntrinsic, GraphIntrinsic, Other }
@@ -260,6 +262,10 @@ class ConstantPragmaAnnotationParser implements PragmaAnnotationParser {
       case dynModuleCallablePragmaName:
       case dynModuleImplicitlyCallablePragmaName:
         return getEntryPointTypeFromOptions(options, pragmaName);
+      case dynModuleCallableIfUsedPragmaName:
+        return const ParsedEntryPointPragma(
+          PragmaEntryPointType.CallableIfUsed,
+        );
       case dynModuleDynamicallyCallablePragmaName:
       case dynModuleImplicitlyDynamicallyCallablePragmaName:
         return const ParsedEntryPointPragma(

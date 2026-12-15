@@ -11,6 +11,7 @@ import 'package:kernel/core_types.dart' show CoreTypes;
 import 'package:vm/modular/transformations/pragma.dart'
     show
         dynModuleCanBeOverriddenPragmaName,
+        dynModuleCallableIfUsedPragmaName,
         dynModuleCallablePragmaName,
         dynModuleExtendablePragmaName,
         dynModuleCanBeUsedAsTypePragmaName,
@@ -117,6 +118,27 @@ void annotateComponent(
   implicitUsesAnnotator.annotateMixinUses(extendableAnnotator.annotatedClasses);
   implicitUsesAnnotator.annotateMemberUses(callableAnnotator.annotatedMembers);
   implicitUsesAnnotator.annotateDispatchTargets(component);
+
+  // Shorebird: see `DynamicInterfaceYamlFile.callableIfUsed`. The members that
+  // implement a listed one are marked too, because a call lands on those.
+  logger?.setActiveSection('callable-if-used');
+  final callableIfUsedAnnotator = annotateNodes(
+    spec.callableIfUsed,
+    dynModuleCallableIfUsedPragmaName,
+    baseUri,
+    coreTypes,
+    annotateClasses: false,
+    annotateFinalClasses: false,
+    annotateExtensionTypes: false,
+    annotateStaticMembers: false,
+    annotateInstanceMembers: true,
+    logger: logger,
+  );
+  _ImplicitUsesAnnotator(
+    pragmaConstant(coreTypes, dynModuleCallableIfUsedPragmaName),
+    callableIfUsedAnnotator.annotatedClasses,
+    callableIfUsedAnnotator.annotatedMembers,
+  ).annotateDispatchTargets(component);
 
   logger?.setActiveSection('can-be-used-as-type');
   annotateNodes(

@@ -259,6 +259,9 @@ class _Collect extends RecursiveVisitor {
         shaker.typeFlowAnalysis.isTearOffTaken(member) ||
         shaker.typeFlowAnalysis.nativeCodeOracle
             .isMemberReferencedFromNativeCode(member) ||
+        shaker.typeFlowAnalysis.nativeCodeOracle.isMemberCallableIfUsed(
+          member,
+        ) ||
         shaker.typeFlowAnalysis.nativeCodeOracle.isRecognized(member) ||
         member.isExternal ||
         member.name.text == '==') {
