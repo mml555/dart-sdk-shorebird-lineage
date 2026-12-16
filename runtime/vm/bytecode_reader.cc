@@ -139,6 +139,18 @@ StringPtr BytecodeLoader::FindAlreadyLoadedLibrary() {
       bytecode_component.GetNumLibraries());
 }
 
+FunctionPtr BytecodeLoader::FindTopLevelFunction(const String& name) {
+  ASSERT(IsolateGroup::Current()->program_lock()->IsCurrentThreadWriter());
+  ASSERT(!bytecode_component_array_.IsNull());
+
+  BytecodeComponentData bytecode_component(bytecode_component_array_);
+  BytecodeReaderHelper bytecode_reader(thread_, &bytecode_component);
+  AlternativeReadingScope alt(&bytecode_reader.reader(),
+                              bytecode_component.GetLibraryIndexOffset());
+  return bytecode_reader.FindTopLevelFunction(
+      bytecode_component.GetNumLibraries(), name);
+}
+
 void BytecodeLoader::LoadPendingCode() {
   ASSERT(IsolateGroup::Current()->program_lock()->IsCurrentThreadWriter());
   ASSERT(!bytecode_component_array_.IsNull());
@@ -1290,7 +1302,24 @@ ObjectPtr BytecodeReaderHelper::ReadObjectContents(uint32_t header) {
           return thread_->bytecode_loader()->GetExpressionEvaluationFunction();
         }
         FunctionPtr function = Function::null();
-        ErrorPtr finalize_err = is_constructor
+        bool allocates = is_constructor;
+#if defined(DART_PRECOMPILED_RUNTIME)
+        // A factory is a constructor too, but calling one does not allocate
+        // its class. In AOT that matters: gen_snapshot marks as
+        // allocate-finalized only the classes it saw allocated, which an
+        // abstract class never is, and asking for one it did not mark is
+        // UNREACHABLE. `Map` (a map literal calls its factory), `Future`,
+        // `Timer`, `Completer` and `RegExp` are such classes.
+        if (is_constructor) {
+          const ErrorPtr err = cls.EnsureIsFinalized(thread_);
+          if (err == Error::null()) {
+            function = Resolver::ResolveFunction(Z, cls, name);
+            allocates = function == Function::null() ||
+                        !Function::Handle(Z, function).IsFactory();
+          }
+        }
+#endif  // defined(DART_PRECOMPILED_RUNTIME)
+        ErrorPtr finalize_err = allocates
                                     ? cls.EnsureIsAllocateFinalized(thread_)
                                     : cls.EnsureIsFinalized(thread_);
         if (finalize_err != Error::null()) {
@@ -2655,6 +2684,26 @@ StringPtr BytecodeReaderHelper::FindAlreadyLoadedLibrary(
     }
   }
   return String::null();
+}
+
+FunctionPtr BytecodeReaderHelper::FindTopLevelFunction(intptr_t num_libraries,
+                                                       const String& name) {
+  auto& library = Library::Handle(Z);
+  auto& uri = String::Handle(Z);
+  auto& function = Function::Handle(Z);
+  AlternativeReadingScope alt(&reader_, reader_.offset());
+  for (intptr_t i = 0; i < num_libraries; ++i) {
+    uri ^= ReadObject();
+    reader_.ReadUInt();  // Skip library offset.
+
+    library = Library::LookupLibrary(thread_, uri);
+    if (library.IsNull()) continue;
+    function = library.LookupFunctionAllowPrivate(name);
+    if (!function.IsNull()) {
+      return function.ptr();
+    }
+  }
+  return Function::null();
 }
 
 void BytecodeReaderHelper::ReadLibraryDeclarations(

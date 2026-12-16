@@ -4,6 +4,7 @@
 
 #include "vm/compiler/call_specializer.h"
 
+#include "vm/compiler/aot/precompiler.h"
 #include "vm/compiler/backend/flow_graph_compiler.h"
 #include "vm/compiler/backend/inliner.h"
 #include "vm/compiler/cha.h"
@@ -752,6 +753,15 @@ bool CallSpecializer::TryReplaceWithUnaryOp(InstanceCallInstr* call,
   return true;
 }
 
+// SELFHOST (Route B): see Precompiler::AddInlinedRouteBSdk.
+static void RecordInlined(const Function& function) {
+#if defined(DART_PRECOMPILER)
+  if (Precompiler::Instance() != nullptr) {
+    Precompiler::Instance()->AddInlinedRouteBSdk(function);
+  }
+#endif
+}
+
 bool CallSpecializer::TryInlineImplicitInstanceGetter(InstanceCallInstr* call) {
   const CallTargets& targets = call->Targets();
   ASSERT(targets.HasSingleTarget());
@@ -781,6 +791,7 @@ bool CallSpecializer::TryInlineImplicitInstanceGetter(InstanceCallInstr* call) {
     case FlowGraph::ToCheck::kNoCheck:
       break;
   }
+  RecordInlined(targets.FirstTarget());
   InlineImplicitInstanceGetter(call, field);
   return true;
 }
@@ -955,6 +966,7 @@ bool CallSpecializer::TryInlineInstanceSetter(InstanceCallInstr* instr) {
   // can't deoptimize.
   instr->RemoveEnvironment();
   ReplaceCallWithResult(instr, store, flow_graph()->constant_null());
+  RecordInlined(target);
   return true;
 }
 
@@ -2186,6 +2198,7 @@ bool CallSpecializer::TryReplaceInstanceCallWithInline(
           flow_graph, receiver_cid, target, call,
           call->Receiver()->definition(), call->source(), call->ic_data(),
           /*graph_entry=*/nullptr, &entry, &last, &result, &exactness_info)) {
+    RecordInlined(target);
     // The empty Object constructor is the only case where the inlined body is
     // empty and there is no result.
     ASSERT((last != nullptr && result != nullptr) ||
@@ -2271,6 +2284,7 @@ bool CallSpecializer::TryReplaceStaticCallWithInline(
           flow_graph, receiver_cid, call->function(), call, receiver,
           call->source(), call->ic_data(), /*graph_entry=*/nullptr, &entry,
           &last, &result)) {
+    RecordInlined(call->function());
     // The empty Object constructor is the only case where the inlined body is
     // empty and there is no result.
     ASSERT((last != nullptr && result != nullptr) ||

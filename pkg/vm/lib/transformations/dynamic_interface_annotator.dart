@@ -7,12 +7,16 @@ import 'package:front_end/src/api_prototype/dynamic_module_validator.dart'
 import 'package:kernel/ast.dart';
 import 'package:kernel/class_hierarchy.dart' show ClassHierarchy;
 import 'package:kernel/core_types.dart' show CoreTypes;
+import 'package:kernel/type_algebra.dart' show Substitution;
 
 import 'package:vm/modular/transformations/pragma.dart'
     show
         dynModuleCanBeOverriddenPragmaName,
+        dynModuleCallableIfUsedPragmaName,
         dynModuleCallablePragmaName,
         dynModuleExtendablePragmaName,
+        dynModuleForwardedOverridePragmaName,
+        dynModuleReplaceablePragmaName,
         dynModuleCanBeUsedAsTypePragmaName,
         dynModuleImplicitlyCallablePragmaName,
         dynModuleImplicitlyExtendablePragmaName,
@@ -32,6 +36,9 @@ void annotateComponent(
     baseUri,
     component,
   );
+
+  // Before anything looks at which class declares what.
+  _addForwardedOverrides(spec, component, coreTypes);
 
   discoverLanguageImplPragmasInCoreLibraries(spec, component, coreTypes);
 
@@ -118,6 +125,37 @@ void annotateComponent(
   implicitUsesAnnotator.annotateMemberUses(callableAnnotator.annotatedMembers);
   implicitUsesAnnotator.annotateDispatchTargets(component);
 
+  // Shorebird: see `DynamicInterfaceYamlFile.callableIfUsed`. The members that
+  // implement a listed one are marked too, because a call lands on those.
+  logger?.setActiveSection('callable-if-used');
+  final callableIfUsedAnnotator = annotateNodes(
+    spec.callableIfUsed,
+    dynModuleCallableIfUsedPragmaName,
+    baseUri,
+    coreTypes,
+    annotateClasses: false,
+    annotateFinalClasses: false,
+    annotateExtensionTypes: false,
+    annotateStaticMembers: false,
+    annotateInstanceMembers: true,
+    logger: logger,
+  );
+  _ImplicitUsesAnnotator(
+    pragmaConstant(coreTypes, dynModuleCallableIfUsedPragmaName),
+    callableIfUsedAnnotator.annotatedClasses,
+    callableIfUsedAnnotator.annotatedMembers,
+  ).annotateDispatchTargets(component);
+
+  // Shorebird: see `DynamicInterfaceYamlFile.replaceable`. A library is marked
+  // as a whole, its private members with it.
+  final replaceable = pragmaConstant(coreTypes, dynModuleReplaceablePragmaName);
+  for (final node in spec.replaceable) {
+    if (node is! Library) {
+      throw ArgumentError("'replaceable' takes whole libraries, got $node");
+    }
+    node.addAnnotation(ConstantExpression(replaceable));
+  }
+
   logger?.setActiveSection('can-be-used-as-type');
   annotateNodes(
     spec.canBeUsedAsType,
@@ -152,6 +190,190 @@ void annotateComponent(
   );
   dynamicallyCallableImplicitUsesAnnotator.annotateDispatchTargets(component);
 }
+
+/// Shorebird: see `DynamicInterfaceYamlFile.forwardedOverrides`.
+void _addForwardedOverrides(
+  DynamicInterfaceSpecification spec,
+  Component component,
+  CoreTypes coreTypes,
+) {
+  if (spec.forwardedOverrides.isEmpty) return;
+  final hierarchy = ClassHierarchy(component, coreTypes);
+  final pragma = pragmaConstant(
+    coreTypes,
+    dynModuleForwardedOverridePragmaName,
+  );
+  final neverInline = pragmaConstant(coreTypes, 'vm:never-inline');
+  final methods = [
+    for (final node in spec.forwardedOverrides)
+      if (node is Procedure &&
+          node.kind == ProcedureKind.Method &&
+          node.function.typeParameters.isEmpty)
+        node
+      else
+        throw ArgumentError(
+          "'forwarded-overrides' takes instance methods with no type "
+          'parameters, got $node',
+        ),
+  ];
+  // A class calls the override its superclass was given, so that a patch that
+  // replaces that one is seen from here as well: superclasses go first.
+  final added = <Class, Map<Name, Procedure>>{};
+  final libraries = spec.replaceable.whereType<Library>().toSet();
+  void visit(Class cls) {
+    if (added.containsKey(cls) || !libraries.contains(cls.enclosingLibrary)) {
+      return;
+    }
+    final own = added[cls] = {};
+    final superclass = cls.superclass;
+    if (superclass == null) return;
+    visit(superclass);
+    if (cls.isEnum ||
+        cls.isAnonymousMixin ||
+        cls.isMixinDeclaration ||
+        cls.isMixinClass) {
+      return;
+    }
+    for (final method in methods) {
+      final name = method.name;
+      if (!hierarchy.isSubclassOf(cls, method.enclosingClass!) ||
+          cls.procedures.any((p) => p.name == name) ||
+          cls.fields.any((f) => f.name == name)) {
+        continue;
+      }
+      final declared = hierarchy.getDispatchTarget(superclass, name);
+      if (declared is! Procedure || declared.isAbstract) continue;
+      final given = _givenTo(superclass, declared, added);
+      // Not inlined: a copy in the next class down would go on running after a
+      // patch replaces this one.
+      final procedure = _forwardedOverride(cls, given ?? declared, hierarchy)
+        ..addAnnotation(ConstantExpression(pragma))
+        ..addAnnotation(ConstantExpression(neverInline));
+      cls.addProcedure(procedure);
+      own[name] = procedure;
+    }
+  }
+
+  for (final library in libraries) {
+    library.classes.toList().forEach(visit);
+  }
+  // A `super` call was resolved before there was one to call.
+  for (final library in libraries) {
+    library.accept(_SuperCallsToGiven(added));
+  }
+}
+
+/// The override [from] or a superclass of it was given, where that is nearer
+/// than [declared].
+Procedure? _givenTo(
+  Class from,
+  Member declared,
+  Map<Class, Map<Name, Procedure>> added,
+) {
+  for (
+    Class? c = from;
+    c != null && c != declared.enclosingClass;
+    c = c.superclass
+  ) {
+    if (added[c]?[declared.name] case final given?) return given;
+  }
+  return null;
+}
+
+class _SuperCallsToGiven extends RecursiveVisitor {
+  _SuperCallsToGiven(this.added);
+
+  final Map<Class, Map<Name, Procedure>> added;
+
+  Class? _superclass;
+
+  @override
+  void visitClass(Class node) {
+    _superclass = node.superclass;
+    super.visitClass(node);
+    _superclass = null;
+  }
+
+  @override
+  void visitSuperMethodInvocation(SuperMethodInvocation node) {
+    super.visitSuperMethodInvocation(node);
+    final from = _superclass;
+    if (from == null) return;
+    final given = _givenTo(from, node.interfaceTarget, added);
+    if (given != null) node.interfaceTarget = given;
+  }
+
+  @override
+  void visitSuperPropertyGet(SuperPropertyGet node) {
+    super.visitSuperPropertyGet(node);
+    final from = _superclass;
+    if (from == null) return;
+    final given = _givenTo(from, node.interfaceTarget, added);
+    if (given != null) node.interfaceTarget = given;
+  }
+}
+
+/// `R name(P a, {Q b}) => super.name(a, b: b);` in [cls].
+Procedure _forwardedOverride(
+  Class cls,
+  Procedure inherited,
+  ClassHierarchy hierarchy,
+) {
+  final from = inherited.function;
+  final substitution = Substitution.fromSupertype(
+    hierarchy.getClassAsInstanceOf(cls, inherited.enclosingClass!)!,
+  );
+  final positional = [
+    for (final p in from.positionalParameters)
+      PositionalParameter(
+        parameterName: p.parameterName,
+        type: substitution.substituteType(p.type),
+        defaultValue: _copyOfConstant(p.defaultValue),
+        isCovariantByDeclaration: p.isCovariantByDeclaration,
+        isCovariantByClass: p.isCovariantByClass,
+      ),
+  ];
+  final named = [
+    for (final p in from.namedParameters)
+      NamedParameter(
+        parameterName: p.parameterName,
+        type: substitution.substituteType(p.type),
+        defaultValue: _copyOfConstant(p.defaultValue),
+        isCovariantByDeclaration: p.isCovariantByDeclaration,
+        isCovariantByClass: p.isCovariantByClass,
+        isRequired: p.isRequired,
+      ),
+  ];
+  final call = SuperMethodInvocation(
+    ThisExpression(),
+    inherited.name,
+    Arguments(
+      ExpressionList.from([for (final p in positional) VariableGet(p)]),
+      named: NamedExpressionList.from([
+        for (final p in named) NamedExpression(p.parameterName, VariableGet(p)),
+      ]),
+    ),
+    inherited,
+  )..fileOffset = cls.fileOffset;
+  final returnType = substitution.substituteType(from.returnType);
+  return Procedure(
+    inherited.name,
+    ProcedureKind.Method,
+    FunctionNode(
+      returnType is VoidType
+          ? Block([ExpressionStatement(call)])
+          : ReturnStatement(call),
+      positionalParameters: PositionalParameterList.from(positional),
+      namedParameters: NamedParameterList.from(named),
+      requiredParameterCount: from.requiredParameterCount,
+      returnType: returnType,
+    )..fileOffset = cls.fileOffset,
+    fileUri: cls.fileUri,
+  )..fileOffset = cls.fileOffset;
+}
+
+Expression? _copyOfConstant(Expression? value) =>
+    value is ConstantExpression ? ConstantExpression(value.constant) : null;
 
 InstanceConstant pragmaConstant(CoreTypes coreTypes, String pragmaName) {
   return InstanceConstant(coreTypes.pragmaClass.reference, DartTypeList.empty, {

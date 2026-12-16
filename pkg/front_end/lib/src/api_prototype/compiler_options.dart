@@ -98,6 +98,7 @@ class CompilerOptions {
 
   /// List of names that are allowed in dynamic calls in dynamic modules.
   List<String> dynamicCallsSelectorAllowList = [];
+
   /// Import URI of a library whose private namespace the compiled sources may
   /// resolve names in.
   ///
@@ -119,6 +120,15 @@ class CompilerOptions {
   /// by default, because it widens name resolution and should never be enabled
   /// for an ordinary compile.
   Uri? resolvePrivateNamesInLibrary;
+
+  /// As [resolvePrivateNamesInLibrary], per compiled library: the import URI of
+  /// a source library, mapped to the library whose private names it may use.
+  ///
+  /// A hot patch compiled as one component has one generated library for every
+  /// application library it replaces members in, and each acts as part of its
+  /// own. A source library without an entry here falls back to
+  /// [resolvePrivateNamesInLibrary].
+  Map<Uri, Uri> resolvePrivateNamesInLibraryOf = <Uri, Uri>{};
 
   /// The [FileSystem] which should be used by the front end to access files.
   ///
@@ -304,6 +314,12 @@ class CompilerOptions {
     // which names resolve, so reusing a component compiled without it would
     // silently produce different code.
     if (resolvePrivateNamesInLibrary != other.resolvePrivateNamesInLibrary) {
+      return false;
+    }
+    if (!equalMaps(
+      resolvePrivateNamesInLibraryOf,
+      other.resolvePrivateNamesInLibraryOf,
+    )) {
       return false;
     }
     if (fileSystem != other.fileSystem) return false;

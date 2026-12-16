@@ -648,6 +648,7 @@ Future<KernelCompilationResults> compileToKernel(
     ...await getDynamicInterfaceUserLibraryUris(
       args.options!.fileSystem,
       dynamicInterface,
+      packagesUri: args.options!.packagesFileUri,
     ),
   ];
 
@@ -750,13 +751,29 @@ Future<KernelCompilationResults> compileToKernel(
 
 Future<Iterable<Uri>> getDynamicInterfaceUserLibraryUris(
   FileSystem fileSystem,
-  Uri? dynamicInterface,
-) async {
+  Uri? dynamicInterface, {
+  Uri? packagesUri,
+}) async {
   if (dynamicInterface == null) return const <Uri>[];
   final fileUri = await asFileUri(fileSystem, dynamicInterface);
   final contents = File(fileUri.toFilePath()).readAsStringSync();
   final dynamicInterfaceYamlFile = DynamicInterfaceYamlFile(contents);
-  return dynamicInterfaceYamlFile.getUserLibraryUris(dynamicInterface);
+  final uris = dynamicInterfaceYamlFile.getUserLibraryUris(dynamicInterface);
+  if (!dynamicInterfaceYamlFile.allowMissing || packagesUri == null) {
+    return uris;
+  }
+  // Shorebird: a patch may have deleted a library its release's interface names.
+  final packageConfig = await loadPackageConfigUri(
+    await asFileUri(fileSystem, packagesUri),
+  );
+  final present = <Uri>[];
+  for (final uri in uris) {
+    final location = uri.isScheme('package') ? packageConfig.resolve(uri) : uri;
+    if (location != null && await fileSystem.entityForUri(location).exists()) {
+      present.add(uri);
+    }
+  }
+  return present;
 }
 
 Set<Library> createLoadedLibrariesSet(

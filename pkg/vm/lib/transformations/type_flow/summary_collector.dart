@@ -920,7 +920,13 @@ class SummaryCollector extends RecursiveResultVisitor<TypeExpr?> {
               : _typesBuilder.fromStaticType(function.returnType, false);
           break;
         default:
-          _summary.result = _returnValue!;
+          // A patch may return anything the declaration allows.
+          _summary.result =
+              localFunction == null &&
+                  function.body != null &&
+                  _nativeCodeOracle.isReplaceable(member)
+              ? _typesBuilder.fromStaticType(function.returnType, true)
+              : _returnValue!;
       }
     }
 

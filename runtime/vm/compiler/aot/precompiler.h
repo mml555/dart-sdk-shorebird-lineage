@@ -281,6 +281,10 @@ class Precompiler : public ValueObject {
   // SELFHOST (Route B): see the definition.
   bool IsRouteBSdkNameLookup(const Function& function);
 
+  // SELFHOST (Route B): records that a call of [function] was replaced by its
+  // body. See the definition.
+  void AddInlinedRouteBSdk(const Function& function);
+
   // SELFHOST (Route B): whether a target of this function's selector is
   // looked up by name from patch bytecode, so the whole selector must use the
   // stack calling convention; see SelectorMap::IsRouteBSdkNameLookup. Like

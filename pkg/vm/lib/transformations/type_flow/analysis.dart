@@ -1310,6 +1310,14 @@ class _FieldValue extends _DependencyTracker {
 
       // It may update the field value.
       typeFlowAnalysis.workList.processInvocation(initializerInvocation);
+
+      // Shorebird: a patch may give the variable another initial value. One the
+      // compiler writes into the program as it is has no code to replace.
+      if (field.initializer is! BasicLiteral &&
+          field.initializer is! ConstantExpression &&
+          typeFlowAnalysis.nativeCodeOracle.isReplaceable(field)) {
+        setValue(staticType, typeFlowAnalysis, receiverType);
+      }
     }
   }
 
@@ -2198,7 +2206,54 @@ class TypeFlowAnalysis
 
   void process() {
     workList.process();
+    _openMembersCallableIfUsed();
     hierarchyCache.seal();
+  }
+
+  /// Gives every used member a dynamic module may call a caller with unknown
+  /// arguments.
+  ///
+  /// Without one the analysis reads the program's own calls as the only ones,
+  /// and whatever they have in common is written into the member and into what
+  /// it calls: with `'ab'.replaceAll(RegExp('a'), 'c')` as the only use,
+  /// `_RegExp.allMatches` is compiled to search the string `'ab'`, and a
+  /// module's own `replaceAll` gets matches of the wrong string.
+  ///
+  /// Opening one member can bring another into use, hence the loop.
+  void _openMembersCallableIfUsed() {
+    final closed = {...nativeCodeOracle.membersCallableIfUsed};
+    while (true) {
+      final used = [
+        for (final member in closed)
+          if (isMemberUsed(member)) member,
+      ];
+      if (used.isEmpty) return;
+      closed.removeAll(used);
+      for (final member in used) {
+        if (member is Field) {
+          addRawCall(
+            new DirectSelector(member, callKind: CallKind.PropertyGet),
+          );
+          if (member.hasSetter) {
+            addRawCall(
+              new DirectSelector(member, callKind: CallKind.PropertySet),
+            );
+          }
+        } else if (member is Procedure && !member.isAbstract) {
+          addRawCall(
+            new DirectSelector(
+              member,
+              callKind: member.isGetter
+                  ? CallKind.PropertyGet
+                  : member.isSetter
+                  ? CallKind.PropertySet
+                  : CallKind.Method,
+            ),
+          );
+        }
+      }
+      workList.process();
+    }
   }
 
   /// Returns true if analysis found that given member

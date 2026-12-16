@@ -75,8 +75,12 @@ class DynamicInterfaceYamlFile {
         'extendable',
         'can-be-overridden',
         'callable',
+        'callable-if-used',
+        'replaceable',
+        'forwarded-overrides',
         'can-be-used-as-type',
         'dynamically-callable',
+        'allow-missing',
       });
     }
   }
@@ -88,8 +92,28 @@ class DynamicInterfaceYamlFile {
   YamlList? get extendable => sections['extendable'];
   YamlList? get canBeOverridden => sections['can-be-overridden'];
   YamlList? get callable => sections['callable'];
+
+  /// Shorebird: instance members a dynamic module may call only where the host
+  /// program uses them anyway. Nothing is kept on their account; the optimizer
+  /// just may not assume that the host's calls are the only ones.
+  YamlList? get callableIfUsed => sections['callable-if-used'];
+
+  /// Shorebird: libraries whose functions and static variables a patch may give
+  /// another body or another initial value. Nothing is kept on their account;
+  /// the optimizer just may not write what they answer today into other code.
+  YamlList? get replaceable => sections['replaceable'];
+
+  /// Shorebird: instance methods that every class of a `replaceable` library
+  /// gets an override of, where it inherits one. The override only calls the
+  /// inherited method, so a patch that writes its own has a body to replace.
+  YamlList? get forwardedOverrides => sections['forwarded-overrides'];
   YamlList? get canBeUsedAsType => sections['can-be-used-as-type'];
   YamlList? get dynamicallyCallable => sections['dynamically-callable'];
+
+  /// Shorebird: whether an item naming something the program does not have is
+  /// skipped instead of being an error. A patch is compiled against the
+  /// interface of its release, and may have deleted what that one names.
+  bool get allowMissing => !isEmpty && sections['allow-missing'] == true;
 
   // Coverage-ignore(suite): Not run.
   Set<String> get libraries => {
@@ -114,8 +138,12 @@ class DynamicInterfaceSpecification {
   final Set<TreeNode> extendable = {};
   final Set<TreeNode> canBeOverridden = {};
   final Set<TreeNode> callable = {};
+  final Set<TreeNode> callableIfUsed = {};
+  final Set<TreeNode> replaceable = {};
+  final Set<TreeNode> forwardedOverrides = {};
   final Set<TreeNode> canBeUsedAsType = {};
   final Set<TreeNode> dynamicallyCallable = {};
+  bool _allowMissing = false;
 
   factory(
     String dynamicInterfaceSpecification,
@@ -137,6 +165,7 @@ class DynamicInterfaceSpecification {
     }
 
     final LibraryIndex libraryIndex = new LibraryIndex.all(component);
+    _allowMissing = yamlFile.allowMissing;
 
     _parseList(
       yamlFile.extendable,
@@ -165,6 +194,36 @@ class DynamicInterfaceSpecification {
       component,
       libraryIndex,
       allowStaticDeclarations: true,
+      allowInstanceMembers: true,
+    );
+
+    _parseList(
+      yamlFile.callableIfUsed,
+      callableIfUsed,
+      baseUri,
+      component,
+      libraryIndex,
+      allowStaticDeclarations: false,
+      allowInstanceMembers: true,
+    );
+
+    _parseList(
+      yamlFile.replaceable,
+      replaceable,
+      baseUri,
+      component,
+      libraryIndex,
+      allowStaticDeclarations: false,
+      allowInstanceMembers: false,
+    );
+
+    _parseList(
+      yamlFile.forwardedOverrides,
+      forwardedOverrides,
+      baseUri,
+      component,
+      libraryIndex,
+      allowStaticDeclarations: false,
       allowInstanceMembers: true,
     );
 
@@ -249,7 +308,10 @@ class DynamicInterfaceSpecification {
       if (yamlExtensionNode is YamlList) {
         yamlMap.verifyKeys(const {'library', 'extension_type'});
         for (dynamic c in yamlExtensionNode) {
-          result.add(libraryIndex.getExtensionType(libraryUri, c as String));
+          _add(
+            result,
+            () => libraryIndex.getExtensionType(libraryUri, c as String),
+          );
         }
         return;
       }
@@ -258,11 +320,10 @@ class DynamicInterfaceSpecification {
 
       if (allowMembers && yamlMap.containsKey('member')) {
         final String memberSpec = yamlMap['member'] as String;
-        final Member member = libraryIndex.getMember(
-          libraryUri,
-          extensionSpec,
-          memberSpec,
+        final Member? member = _find(
+          () => libraryIndex.getMember(libraryUri, extensionSpec, memberSpec),
         );
+        if (member == null) return;
         _validateSpecifiedMember(
           member,
           allowStaticMembers: allowStaticDeclarations,
@@ -272,7 +333,10 @@ class DynamicInterfaceSpecification {
         return;
       }
 
-      result.add(libraryIndex.getExtensionType(libraryUri, extensionSpec));
+      _add(
+        result,
+        () => libraryIndex.getExtensionType(libraryUri, extensionSpec),
+      );
       return;
     }
 
@@ -281,7 +345,10 @@ class DynamicInterfaceSpecification {
       if (yamlExtensionNode is YamlList) {
         yamlMap.verifyKeys(const {'library', 'extension'});
         for (dynamic c in yamlExtensionNode) {
-          result.add(libraryIndex.getExtension(libraryUri, c as String));
+          _add(
+            result,
+            () => libraryIndex.getExtension(libraryUri, c as String),
+          );
         }
         return;
       }
@@ -290,11 +357,10 @@ class DynamicInterfaceSpecification {
 
       if (allowMembers && yamlMap.containsKey('member')) {
         final String memberSpec = yamlMap['member'] as String;
-        final Member member = libraryIndex.getMember(
-          libraryUri,
-          extensionSpec,
-          memberSpec,
+        final Member? member = _find(
+          () => libraryIndex.getMember(libraryUri, extensionSpec, memberSpec),
         );
+        if (member == null) return;
         _validateSpecifiedMember(
           member,
           allowStaticMembers: allowStaticDeclarations,
@@ -304,7 +370,7 @@ class DynamicInterfaceSpecification {
         return;
       }
 
-      result.add(libraryIndex.getExtension(libraryUri, extensionSpec));
+      _add(result, () => libraryIndex.getExtension(libraryUri, extensionSpec));
       return;
     }
 
@@ -313,7 +379,7 @@ class DynamicInterfaceSpecification {
       if (yamlClassNode is YamlList) {
         yamlMap.verifyKeys(const {'library', 'class'});
         for (dynamic c in yamlClassNode) {
-          result.add(libraryIndex.getClass(libraryUri, c as String));
+          _add(result, () => libraryIndex.getClass(libraryUri, c as String));
         }
         return;
       }
@@ -322,11 +388,10 @@ class DynamicInterfaceSpecification {
 
       if (allowMembers && yamlMap.containsKey('member')) {
         final String memberSpec = yamlMap['member'] as String;
-        final Member member = libraryIndex.getMember(
-          libraryUri,
-          classSpec,
-          memberSpec,
+        final Member? member = _find(
+          () => libraryIndex.getMember(libraryUri, classSpec, memberSpec),
         );
+        if (member == null) return;
         _validateSpecifiedMember(
           member,
           allowStaticMembers: allowStaticDeclarations,
@@ -336,17 +401,16 @@ class DynamicInterfaceSpecification {
         return;
       }
 
-      result.add(libraryIndex.getClass(libraryUri, classSpec));
+      _add(result, () => libraryIndex.getClass(libraryUri, classSpec));
       return;
     }
 
     if (allowMembers && yamlMap.containsKey('member')) {
       final String memberSpec = yamlMap['member'] as String;
-      final Member member = libraryIndex.getMember(
-        libraryUri,
-        '::',
-        memberSpec,
+      final Member? member = _find(
+        () => libraryIndex.getMember(libraryUri, '::', memberSpec),
       );
+      if (member == null) return;
       _validateSpecifiedMember(
         member,
         allowStaticMembers: allowStaticDeclarations,
@@ -356,7 +420,23 @@ class DynamicInterfaceSpecification {
       return;
     }
 
-    result.add(libraryIndex.getLibrary(libraryUri));
+    _add(result, () => libraryIndex.getLibrary(libraryUri));
+  }
+
+  void _add(Set<TreeNode> result, TreeNode Function() lookup) {
+    final TreeNode? node = _find(lookup);
+    if (node != null) result.add(node);
+  }
+
+  /// What [lookup] answers, or `null` for what the program does not have if the
+  /// specification allows that. [LibraryIndex] throws a string for it.
+  T? _find<T extends TreeNode>(T Function() lookup) {
+    if (!_allowMissing) return lookup();
+    try {
+      return lookup();
+    } on String {
+      return null;
+    }
   }
 
   void _validateSpecifiedMember(

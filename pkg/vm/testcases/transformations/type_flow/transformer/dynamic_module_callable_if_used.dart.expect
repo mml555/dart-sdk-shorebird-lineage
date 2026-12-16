@@ -1,0 +1,73 @@
+library #lib;
+import self as self;
+import "dart:core" as core;
+
+class A extends core::Object {
+  synthetic constructor •() → self::A
+    : super core::Object::•()
+    ;
+
+  [@vm.inferred-return-type.metadata=dart.core::_Smi]
+  [@vm.procedure-attributes.metadata=methodOrSetterCalledDynamically:false,getterCalledDynamically:false,hasThisUses:false,hasTearOffUses:false,methodOrSetterSelectorId:1,getterSelectorId:2]
+  [@vm.unboxing-info.metadata=[!regcc]]
+  @#C3
+  method opened(core::String s) → core::Object
+    return [@vm.direct-call.metadata=#lib::A._search] [@vm.inferred-type.metadata=dart.core::_Smi (skip check)] this.{self::A::_search}(s){(core::String) → core::Object};
+
+  [@vm.inferred-return-type.metadata=dart.core::_Smi]
+  [@vm.procedure-attributes.metadata=methodOrSetterCalledDynamically:false,getterCalledDynamically:false,hasNonThisUses:false,hasTearOffUses:false,methodOrSetterSelectorId:3,getterSelectorId:4]
+  [@vm.unboxing-info.metadata=(b)->i]
+  method _search([@vm.inferred-arg-type.metadata=dart.core::_StringBase (inexact)] core::String s) → core::Object
+    return [@vm.direct-call.metadata=dart.core::_StringBase.length] [@vm.inferred-type.metadata=dart.core::_Smi] s.{core::String::length}{core::int};
+
+  [@vm.inferred-return-type.metadata=dart.core::_Smi]
+  [@vm.procedure-attributes.metadata=methodOrSetterCalledDynamically:false,getterCalledDynamically:false,hasThisUses:false,hasTearOffUses:false,methodOrSetterSelectorId:5,getterSelectorId:6]
+  [@vm.unboxing-info.metadata=()->i]
+  method closed() → core::Object
+    return [@vm.direct-call.metadata=#lib::A._find] [@vm.inferred-type.metadata=dart.core::_Smi (skip check)] this.{self::A::_find}(){(core::String) → core::Object};
+
+  [@vm.inferred-return-type.metadata=dart.core::_Smi]
+  [@vm.procedure-attributes.metadata=methodOrSetterCalledDynamically:false,getterCalledDynamically:false,hasNonThisUses:false,hasTearOffUses:false,methodOrSetterSelectorId:7,getterSelectorId:8]
+  [@vm.unboxing-info.metadata=()->i]
+  method _find() → core::Object
+    return [@vm.direct-call.metadata=dart.core::_StringBase.length] [@vm.inferred-type.metadata=dart.core::_Smi] #C4.{core::String::length}{core::int};
+}
+class B extends core::Object {
+  synthetic constructor •() → self::B
+    : super core::Object::•()
+    ;
+
+  [@vm.inferred-return-type.metadata=int]
+  [@vm.procedure-attributes.metadata=methodOrSetterCalledDynamically:false,getterCalledDynamically:false,hasNonThisUses:false,hasTearOffUses:false,methodOrSetterSelectorId:9,getterSelectorId:10]
+  [@vm.unboxing-info.metadata=[!regcc]]
+  @#C3
+  method late(core::int i) → core::Object
+    return [@vm.direct-call.metadata=#lib::B._late] [@vm.inferred-type.metadata=int (skip check)] this.{self::B::_late}(i){(core::int) → core::Object};
+
+  [@vm.inferred-return-type.metadata=int]
+  [@vm.procedure-attributes.metadata=methodOrSetterCalledDynamically:false,getterCalledDynamically:false,hasNonThisUses:false,hasTearOffUses:false,methodOrSetterSelectorId:11,getterSelectorId:12]
+  [@vm.unboxing-info.metadata=(i)->i]
+  method _late([@vm.inferred-arg-type.metadata=int] core::int i) → core::Object
+    return [@vm.direct-call.metadata=dart.core::_IntegerImplementation.+] [@vm.inferred-type.metadata=int (skip check)] i.{core::num::+}(1){(core::num) → core::int};
+
+  [@vm.inferred-return-type.metadata=int]
+  [@vm.procedure-attributes.metadata=methodOrSetterCalledDynamically:false,getterCalledDynamically:false,hasThisUses:false,hasTearOffUses:false,methodOrSetterSelectorId:13,getterSelectorId:14]
+  [@vm.unboxing-info.metadata=[!regcc]]
+  @#C3
+  method opened2(core::bool b) → core::Object
+    return b ?{core::Object} [@vm.direct-call.metadata=#lib::B.late] [@vm.inferred-type.metadata=int (skip check)] this.{self::B::late}(1){(core::int) → core::Object} : 0;
+}
+
+[@vm.inferred-return-type.metadata=dart.core::Null? (value: null)]
+static method main() → dynamic {
+  final self::A a = new self::A::•();
+  core::print([@vm.direct-call.metadata=#lib::A.opened] [@vm.inferred-type.metadata=dart.core::_Smi (skip check)] a.{self::A::opened}("x"){(core::String) → core::Object});
+  core::print([@vm.direct-call.metadata=#lib::A.closed] [@vm.inferred-type.metadata=dart.core::_Smi (skip check)] a.{self::A::closed}(){(core::String) → core::Object});
+  core::print([@vm.direct-call.metadata=#lib::B.opened2] [@vm.inferred-type.metadata=dart.core::_Smi (skip check) (value: 0)] new self::B::•().{self::B::opened2}(false){(core::bool) → core::Object});
+}
+constants  {
+  #C1 = "dyn-module:callable-if-used"
+  #C2 = null
+  #C3 = core::pragma {name:#C1, options:#C2}
+  #C4 = "x"
+}

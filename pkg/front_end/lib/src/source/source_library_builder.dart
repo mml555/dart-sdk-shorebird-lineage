@@ -223,7 +223,12 @@ class SourceLibraryBuilder extends LibraryBuilderImpl {
                     : indexedLibrary?.library.reference,
               )
           ..setLanguageVersion(packageLanguageVersion.version);
-    LibraryName libraryName = new LibraryName(library.reference);
+    // Declared private names belong to the same library as the names its code
+    // resolves ([nameOrigin]): otherwise a class declared here could not reach
+    // its own private members.
+    LibraryName libraryName = new LibraryName(
+      (nameOrigin?.library ?? library).reference,
+    );
     ComputedMutableNameSpace exportNameSpace = new ComputedMutableNameSpace();
     return new SourceLibraryBuilder._(
       compilationUnit: compilationUnit,

@@ -103,6 +103,8 @@ class PragmaEntryPointsVisitor extends RecursiveVisitor {
     for (final type in entryPointTypesFromPragmas(library.annotations)) {
       if (type == PragmaEntryPointType.Default) {
         nativeCodeOracle.addLibraryReferencedFromNativeCode(library);
+      } else if (type == PragmaEntryPointType.Replaceable) {
+        nativeCodeOracle.addReplaceableLibrary(library);
       } else {
         throw "Error: The argument to an entry-point pragma annotation "
             "on a library must evaluate to null, true, or false.\n"
@@ -140,6 +142,22 @@ class PragmaEntryPointsVisitor extends RecursiveVisitor {
     klass.visitChildren(this);
   }
 
+  /// Records [member] if [types] say a dynamic module may call it where the
+  /// program uses it, and returns the other types.
+  ///
+  /// Not an entry point: on its own it keeps nothing.
+  List<PragmaEntryPointType> _handleCallableIfUsed(
+    Member member,
+    List<PragmaEntryPointType> types,
+  ) {
+    if (!types.contains(PragmaEntryPointType.CallableIfUsed)) return types;
+    nativeCodeOracle.addMemberCallableIfUsed(member);
+    return [
+      for (final type in types)
+        if (type != PragmaEntryPointType.CallableIfUsed) type,
+    ];
+  }
+
   @override
   visitProcedure(Procedure proc) {
     if (record_use.isBeingRecorded(proc)) {
@@ -149,7 +167,10 @@ class PragmaEntryPointsVisitor extends RecursiveVisitor {
         nativeCodeOracle.addClassWithPersistentShape(enclosingClass);
       }
     }
-    final types = entryPointTypesFromPragmas(proc.annotations);
+    final types = _handleCallableIfUsed(
+      proc,
+      entryPointTypesFromPragmas(proc.annotations),
+    );
     if (types.isEmpty) return;
 
     void addSelector(CallKind ck) {
@@ -229,6 +250,10 @@ class PragmaEntryPointsVisitor extends RecursiveVisitor {
           break;
         case PragmaEntryPointType.CanBeUsedAsType:
           throw "Error: only class or extension type can be used-as-type";
+        case PragmaEntryPointType.CallableIfUsed:
+          throw 'Unexpected $type'; // See _handleCallableIfUsed.
+        case PragmaEntryPointType.Replaceable:
+          throw 'Error: only a library can be replaceable';
         case PragmaEntryPointType.InitializerOnly:
           throw "Error: 'init' is not a valid entry-point pragma annotation "
               "argument for the procedure $proc.\n$_referenceToDocumentation";
@@ -279,7 +304,10 @@ class PragmaEntryPointsVisitor extends RecursiveVisitor {
       // to preserve all fields.
       nativeCodeOracle.setMemberReferencedFromNativeCode(field);
     }
-    final types = entryPointTypesFromPragmas(field.annotations);
+    final types = _handleCallableIfUsed(
+      field,
+      entryPointTypesFromPragmas(field.annotations),
+    );
     if (types.isEmpty) return;
 
     void addSelector(CallKind ck) {
@@ -322,6 +350,10 @@ class PragmaEntryPointsVisitor extends RecursiveVisitor {
             entryPoints.recordMemberCalledDynamically(field, isGetter: false);
           }
           break;
+        case PragmaEntryPointType.CallableIfUsed:
+          throw 'Unexpected $type'; // See _handleCallableIfUsed.
+        case PragmaEntryPointType.Replaceable:
+          throw 'Error: only a library can be replaceable';
         case PragmaEntryPointType.CallOnly:
           throw "Error: 'call' is not a valid entry-point pragma annotation "
               "argument for the field $field.\n$_referenceToDocumentation";
@@ -345,6 +377,8 @@ class NativeCodeOracle {
   final LibraryIndex _libraryIndex;
   final Set<Member> _membersReferencedFromNativeCode = Set<Member>();
   final Set<Member> _dynamicallyOverriddenMembers = Set<Member>();
+  final Set<Member> membersCallableIfUsed = Set<Member>();
+  final Set<Library> _replaceableLibraries = Set<Library>();
   final Set<Class> _classesReferencedFromNativeCode = Set<Class>();
   final Set<Class> _classesWithPersistentShape = Set<Class>();
   final Set<Class> _classesWithDynamicallyExtendableSubtypes = Set<Class>();
@@ -380,6 +414,29 @@ class NativeCodeOracle {
 
   bool isMemberReferencedFromNativeCode(Member member) =>
       _membersReferencedFromNativeCode.contains(member);
+
+  /// [member] may be called from outside the program, with any arguments, but
+  /// only if the program uses it too. See
+  /// `TypeFlowAnalysis._openMembersCallableIfUsed`.
+  void addMemberCallableIfUsed(Member member) {
+    membersCallableIfUsed.add(member);
+  }
+
+  void addReplaceableLibrary(Library library) {
+    _replaceableLibraries.add(library);
+  }
+
+  /// A patch may give [member] another body, or another initial value when it
+  /// is a static field. What it answers in this program is then no fact to
+  /// compile other code against: only its declared type is.
+  ///
+  /// A constructor and an instance field's initializer cannot be replaced.
+  bool isReplaceable(Member member) =>
+      (member is Procedure || (member is Field && member.isStatic)) &&
+      _replaceableLibraries.contains(member.enclosingLibrary);
+
+  bool isMemberCallableIfUsed(Member member) =>
+      membersCallableIfUsed.contains(member);
 
   void addClassWithDynamicallyExtendableSubtype(Class klass) {
     _classesWithDynamicallyExtendableSubtypes.add(klass);

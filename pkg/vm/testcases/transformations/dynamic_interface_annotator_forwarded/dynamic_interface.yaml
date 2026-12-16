@@ -1,0 +1,26 @@
+# What a patch of this program may have deleted is skipped.
+allow-missing: true
+
+callable:
+  - library: 'gone.dart'
+  - library: 'main.dart'
+    class: 'Gone'
+  - library: 'main.dart'
+    class: 'Own'
+    member: 'gone'
+  - library: 'main.dart'
+    class: ['Gone', 'Unrelated']
+
+replaceable:
+  - library: 'main.dart'
+
+forwarded-overrides:
+  - library: 'lib.dart'
+    class: 'State'
+    member: 'dispose'
+  - library: 'lib.dart'
+    class: 'State'
+    member: 'didUpdate'
+  - library: 'lib.dart'
+    class: 'State'
+    member: 'measure'

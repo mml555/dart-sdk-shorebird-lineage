@@ -76,4 +76,11 @@ main() {
     );
     await runTestCase(testCaseDir);
   });
+
+  test('dynamic-interface-annotator-forwarded-overrides', () async {
+    final testCaseDir = pkgVmDir.resolve(
+      'testcases/transformations/dynamic_interface_annotator_forwarded/',
+    );
+    await runTestCase(testCaseDir);
+  });
 }

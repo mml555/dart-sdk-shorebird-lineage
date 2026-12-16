@@ -600,6 +600,19 @@ class IsolateGroup : public IntrusiveDListEntry<IsolateGroup> {
 
   SafepointRwLock* program_lock() { return program_lock_.get(); }
 
+#if defined(DART_DYNAMIC_MODULES)
+  // SELFHOST (Route B): the bytes of the last component an activation loaded
+  // into this program; see RouteBLoadReplacement. Guarded by program_lock().
+  const uint8_t* route_b_component() const { return route_b_component_; }
+  intptr_t route_b_component_length() const {
+    return route_b_component_length_;
+  }
+  void set_route_b_component(const uint8_t* data, intptr_t length) {
+    route_b_component_ = data;
+    route_b_component_length_ = length;
+  }
+#endif  // defined(DART_DYNAMIC_MODULES)
+
   static inline IsolateGroup* Current() {
     Thread* thread = Thread::Current();
     return thread == nullptr ? nullptr : thread->isolate_group();
@@ -1032,6 +1045,11 @@ class IsolateGroup : public IntrusiveDListEntry<IsolateGroup> {
   std::unique_ptr<Roots> roots_;
 
   FfiCallbackMetadata::MetadataEntry* ffi_callback_list_head_ = nullptr;
+
+#if defined(DART_DYNAMIC_MODULES)
+  const uint8_t* route_b_component_ = nullptr;
+  intptr_t route_b_component_length_ = 0;
+#endif  // defined(DART_DYNAMIC_MODULES)
 };
 
 // When an isolate sends-and-exits this class represent things that it passed

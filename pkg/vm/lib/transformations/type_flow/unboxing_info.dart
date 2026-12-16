@@ -288,6 +288,8 @@ class UnboxingInfoManager {
     // have boxed parameters and return values.
     return _isNative(member) ||
         _nativeCodeOracle.isMemberReferencedFromNativeCode(member) ||
+        // Shorebird: a dynamic module passes and expects boxed values.
+        _nativeCodeOracle.isMemberCallableIfUsed(member) ||
         _nativeCodeOracle.isRecognized(member, const [
           PragmaRecognizedType.AsmIntrinsic,
           PragmaRecognizedType.Other,
